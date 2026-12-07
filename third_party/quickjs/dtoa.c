@@ -28,7 +28,10 @@
 #include <string.h>
 #include <assert.h>
 #include <ctype.h>
+/* TuxedoJS local patch: MSVC has no sys/time.h. */
+#ifndef _MSC_VER
 #include <sys/time.h>
+#endif
 #include <math.h>
 #include <setjmp.h>
 

@@ -1,7 +1,8 @@
-#include "core/UiStore.h"
+﻿#include "core/UiStore.h"
 #include "core/Interpolation.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <sstream>
 
 namespace sm {
@@ -14,6 +15,15 @@ std::string toLower(std::string s) {
 } // namespace
 
 UiStore::UiStore(bool json5) : json5_(json5) {}
+
+void UiStore::log(const std::string& level, const std::string& message) {
+    if (runner_) runner_->log(level, message);
+    else std::fprintf(stderr, "[%s] %s\n", level.c_str(), message.c_str());
+}
+
+void UiStore::script(const std::string& data) {
+    if (runner_) runner_->script(data);
+}
 
 Screen* UiStore::findMut(const std::string& id) {
     auto it = screens_.find(id);
@@ -275,6 +285,11 @@ JsonValue UiStore::allValues() const {
     return JsonValue(out);
 }
 
+std::map<std::string, std::string> UiStore::rawValues() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return values_;
+}
+
 void UiStore::setValue(const std::string& screenId, const std::string& widgetId,
                        const std::string& value, bool commit) {
     bool checkbox = false;
@@ -284,8 +299,9 @@ void UiStore::setValue(const std::string& screenId, const std::string& widgetId,
         if (Screen* s = findMut(screenId)) {
             if (const Widget* w = findWidget(*s, widgetId)) checkbox = dynamic_cast<const CheckboxW*>(w) != nullptr;
         }
-        dirty_ = true;
-        version_++;
+        // Ne pas marquer dirty : la valeur est déjà reflétée par le widget FLTK.
+        // Un rebuild complet à chaque frappe détruirait le focus. Les handlers
+        // JS qui modifient l'UI appellent ctx.update()/render() qui marquent dirty.
     }
     JsonValue eventValue = checkbox ? JsonValue(value == "true" || value == "1") : JsonValue(value);
     dispatch(screenId, commit ? "change" : "input", widgetId, eventValue);
@@ -480,7 +496,8 @@ void UiStore::dispatch(const std::string& screenId, const std::string& type,
             if (result.isBool() && !*result.asBool()) prevented = true;
             else if (result.isObject()) {
                 std::string err;
-                update(screenId, *result.asObject(), err, "update");
+                const std::string mode = "update";
+                update(screenId, *result.asObject(), err, &mode);
             } else if (result.isString()) {
                 if (runner_) runner_->script(*result.asString());
             }
@@ -519,7 +536,8 @@ bool UiStore::setWidget(const std::string& screenId, const std::string& widgetId
         }
         for (auto& d : s->widgetDocs) {
             if (JsonValue* target = findWidgetDocument(d, widgetId)) {
-                for (const auto& kv : patch.items) target->asObject()->set(kv.first, kv.second);
+                auto* targetObject = const_cast<JsonObjectOrdered*>(target->asObject());
+                for (const auto& kv : patch.items) targetObject->set(kv.first, kv.second);
                 doc = *target->asObject();
                 found = true;
                 break;
@@ -535,7 +553,10 @@ bool UiStore::setWidget(const std::string& screenId, const std::string& widgetId
     JsonObjectOrdered wrapper;
     wrapper.set("mode", JsonValue("update"));
     wrapper.set("widgets", JsonValue(one));
-    return update(screenId, wrapper, error, "update");
+    const std::string mode = "update";
+    return update(screenId, wrapper, error, &mode);
 }
 
 } // namespace sm
+
+

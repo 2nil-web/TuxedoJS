@@ -394,7 +394,7 @@ std::string Responses::hello(const Viewport& vp) {
         {"app", "TuxedoSSH"},
         {"protocol", (long long)PROTOCOL},
         {"spec", "tuxedo-ui/1"},
-        {"engine", std::string("TuxedoSSH/") + kVersion},
+        {"engine", std::string("TuxedoJS/") + kVersion},
         {"replyFormat", "json"},
         {"languages", JsonArray{JsonValue(std::string("tuxjson"))}},
         {"viewport", viewportJson(vp, true)}

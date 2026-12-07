@@ -1,0 +1,6 @@
+.vs
+build
+tuxjs.exe
+x64
+*.log
+*.vcxproj.user

@@ -29,11 +29,25 @@
 #include <string.h>
 #include <inttypes.h>
 
+/* TuxedoJS local patch: MSVC does not implement the GNU extensions used by
+   upstream QuickJS. Attribute syntax is neutralised and the few builtins used
+   by this header get portable equivalents. The MinGW/clang builds are not
+   affected because _MSC_VER is not defined there. */
+#ifdef _MSC_VER
+#define __attribute__(x)
+#define __builtin_expect(x, y) (x)
+#define likely(x)       (x)
+#define unlikely(x)     (x)
+#define force_inline __forceinline
+#define no_inline __declspec(noinline)
+#define __maybe_unused
+#else
 #define likely(x)       __builtin_expect(!!(x), 1)
 #define unlikely(x)     __builtin_expect(!!(x), 0)
 #define force_inline inline __attribute__((always_inline))
 #define no_inline __attribute__((noinline))
 #define __maybe_unused __attribute__((unused))
+#endif
 
 #define xglue(x, y) x ## y
 #define glue(x, y) xglue(x, y)
@@ -126,28 +140,59 @@ static inline int64_t min_int64(int64_t a, int64_t b)
 }
 
 /* WARNING: undefined if a = 0 */
+#ifdef _MSC_VER
+static inline int clz32(unsigned int a)
+{
+    int n = 0;
+    if (a == 0) return 32;
+    while (!(a & 0x80000000u)) { a <<= 1; ++n; }
+    return n;
+}
+
+static inline int clz64(uint64_t a)
+{
+    int n = 0;
+    if (a == 0) return 64;
+    while (!(a & 0x8000000000000000ull)) { a <<= 1; ++n; }
+    return n;
+}
+
+static inline int ctz32(unsigned int a)
+{
+    int n = 0;
+    if (a == 0) return 32;
+    while (!(a & 1u)) { a >>= 1; ++n; }
+    return n;
+}
+
+static inline int ctz64(uint64_t a)
+{
+    int n = 0;
+    if (a == 0) return 64;
+    while (!(a & 1ull)) { a >>= 1; ++n; }
+    return n;
+}
+#else
 static inline int clz32(unsigned int a)
 {
     return __builtin_clz(a);
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int clz64(uint64_t a)
 {
     return __builtin_clzll(a);
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int ctz32(unsigned int a)
 {
     return __builtin_ctz(a);
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int ctz64(uint64_t a)
 {
     return __builtin_ctzll(a);
 }
+#endif
 
 struct __attribute__((packed)) packed_u64 {
     uint64_t v;

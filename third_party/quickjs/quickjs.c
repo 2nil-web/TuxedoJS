@@ -28,7 +28,16 @@
 #include <inttypes.h>
 #include <string.h>
 #include <assert.h>
+/* TuxedoJS local patch: MSVC has no sys/time.h. */
+#ifdef _MSC_VER
+#include <windows.h>
+#include <malloc.h>
+#ifndef alloca
+#define alloca _alloca
+#endif
+#else
 #include <sys/time.h>
+#endif
 #include <time.h>
 #include <fenv.h>
 #include <math.h>
@@ -47,9 +56,25 @@
 #include "libunicode.h"
 #include "dtoa.h"
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4018)
+#pragma warning(disable : 4146)
+#pragma warning(disable : 4334)
+#endif
+
+/* TuxedoJS local patch: MSVC rejects 1.0/0.0 (C2124) and cannot use it in
+   static initializers. HUGE_VAL is a valid constant expression there. */
+#ifdef _MSC_VER
+#define JS_INF HUGE_VAL
+#else
+#define JS_INF (1.0 / 0.0)
+#endif
+
 #define OPTIMIZE         1
 #define SHORT_OPCODES    1
-#if defined(__EMSCRIPTEN__)
+/* TuxedoJS local patch: MSVC has no computed goto. */
+#if defined(__EMSCRIPTEN__) || defined(_MSC_VER)
 #define DIRECT_DISPATCH  0
 #else
 #define DIRECT_DISPATCH  1
@@ -68,11 +93,13 @@
 
 /* define to include Atomics.* operations which depend on the OS
    threads */
-#if !defined(__EMSCRIPTEN__)
+/* TuxedoJS local patch: no pthread/C11 atomics under MSVC. */
+#if !defined(__EMSCRIPTEN__) && !defined(_MSC_VER)
 #define CONFIG_ATOMICS
 #endif
 
-#if !defined(__EMSCRIPTEN__)
+/* TuxedoJS local patch: stack probing uses __builtin_frame_address. */
+#if !defined(__EMSCRIPTEN__) && !defined(_MSC_VER)
 /* enable stack limitation */
 #define CONFIG_STACK_CHECK
 #endif
@@ -622,7 +649,12 @@ typedef enum {
 } JSClosureTypeEnum;
 
 typedef struct JSClosureVar {
-    JSClosureTypeEnum closure_type : 3;
+    
+#ifdef _MSC_VER
+  unsigned int closure_type : 3;
+#else
+  JSClosureTypeEnum closure_type : 3;
+#endif
     uint8_t is_lexical : 1; /* lexical variable */
     uint8_t is_const : 1; /* const variable (is_lexical = 1 if is_const = 1 */
     uint8_t var_kind : 4; /* see JSVarKindEnum */
@@ -8388,7 +8420,7 @@ static int JS_DefinePrivateField(JSContext *ctx, JSValueConst obj,
         JS_ThrowTypeErrorNotASymbol(ctx);
         goto fail;
     }
-    prop = js_symbol_to_atom(ctx, (JSValue)name);
+    prop = js_symbol_to_atom(ctx, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, prop);
     if (prs) {
@@ -8419,7 +8451,7 @@ static JSValue JS_GetPrivateField(JSContext *ctx, JSValueConst obj,
     /* safety check */
     if (unlikely(JS_VALUE_GET_TAG(name) != JS_TAG_SYMBOL))
         return JS_ThrowTypeErrorNotASymbol(ctx);
-    prop = js_symbol_to_atom(ctx, (JSValue)name);
+    prop = js_symbol_to_atom(ctx, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, prop);
     if (!prs) {
@@ -8446,7 +8478,7 @@ static int JS_SetPrivateField(JSContext *ctx, JSValueConst obj,
         JS_ThrowTypeErrorNotASymbol(ctx);
         goto fail;
     }
-    prop = js_symbol_to_atom(ctx, (JSValue)name);
+    prop = js_symbol_to_atom(ctx, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, prop);
     if (!prs) {
@@ -8545,7 +8577,7 @@ static int JS_CheckBrand(JSContext *ctx, JSValueConst obj, JSValueConst func)
         return -1;
     }
     p = JS_VALUE_GET_OBJ(obj);
-    prs = find_own_property(&pr, p, js_symbol_to_atom(ctx, (JSValue)brand));
+    prs = find_own_property(&pr, p, js_symbol_to_atom(ctx, brand));
     return (prs != NULL);
 }
 
@@ -10373,7 +10405,7 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                 return -1;
             }
             /* this code relies on the fact that Uint32 are never allocated */
-            val = (JSValueConst)JS_NewUint32(ctx, array_length);
+            val = JS_NewUint32(ctx, array_length);
             /* prs may have been modified */
             prs = find_own_property(&pr, p, prop);
             assert(prs != NULL);
@@ -12828,7 +12860,8 @@ static JSValue js_atof(JSContext *ctx, const char *str, const char **pp,
         if (!(flags & ATOD_INT_ONLY) &&
             (atod_type == ATOD_TYPE_FLOAT64) &&
             strstart(p, "Infinity", &p)) {
-            double d = 1.0 / 0.0;
+            /* TuxedoJS local patch: MSVC diagnoses 1.0/0.0 as C2124. */
+            double d = JS_INF;
             if (is_neg)
                 d = -d;
             val = JS_NewFloat64(ctx, d);
@@ -17611,7 +17644,7 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     rt->current_stack_frame = sf;
     ctx = p->u.cfunc.realm; /* change the current realm */
     sf->js_mode = 0;
-    sf->cur_func = (JSValue)func_obj;
+    sf->cur_func = func_obj;
     sf->arg_count = argc;
     arg_buf = argv;
 
@@ -17866,7 +17899,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     sf->js_mode = b->js_mode;
     arg_buf = argv;
     sf->arg_count = argc;
-    sf->cur_func = (JSValue)func_obj;
+    sf->cur_func = func_obj;
     var_refs = p->u.func.var_refs;
 
     local_buf = alloca(alloca_size);
@@ -22097,7 +22130,7 @@ static void free_token(JSParseState *s, JSToken *token)
     }
 }
 
-static void __attribute((unused)) dump_token(JSParseState *s,
+static void __maybe_unused dump_token(JSParseState *s,
                                              const JSToken *token)
 {
     switch(token->val) {
@@ -23286,7 +23319,7 @@ static int json_parse_number(JSParseState *s, const uint8_t **pp)
     if (!is_digit(*p)) {
         if (s->ext_json) {
             if (strstart((const char *)p, "Infinity", (const char **)&p)) {
-                d = 1.0 / 0.0;
+                d = JS_INF;
                 if (*p_start == '-')
                     d = -d;
                 goto done;
@@ -31739,7 +31772,12 @@ static __exception int js_parse_export(JSParseState *s)
 }
 
 static int add_closure_var(JSContext *ctx, JSFunctionDef *s,
-                           JSClosureTypeEnum closure_type,
+                           
+#ifdef _MSC_VER
+  unsigned int closure_type,
+#else
+  JSClosureTypeEnum closure_type,
+#endif
                            int var_idx, JSAtom var_name,
                            BOOL is_const, BOOL is_lexical,
                            JSVarKindEnum var_kind);
@@ -32575,7 +32613,12 @@ static __maybe_unused void js_dump_function_bytecode(JSContext *ctx, JSFunctionB
 #endif
 
 static int add_closure_var(JSContext *ctx, JSFunctionDef *s,
-                           JSClosureTypeEnum closure_type,
+                           
+#ifdef _MSC_VER
+  unsigned int closure_type,
+#else
+  JSClosureTypeEnum closure_type,
+#endif
                            int var_idx, JSAtom var_name,
                            BOOL is_const, BOOL is_lexical,
                            JSVarKindEnum var_kind)
@@ -32617,7 +32660,12 @@ static int find_closure_var(JSContext *ctx, JSFunctionDef *s,
 /* 'fd' must be a parent of 's'. Create in 's' a closure referencing
    another one in 'fd' */
 static int get_closure_var(JSContext *ctx, JSFunctionDef *s,
-                           JSFunctionDef *fd, JSClosureTypeEnum closure_type,
+                           JSFunctionDef *fd, 
+#ifdef _MSC_VER
+  unsigned int closure_type,
+#else
+  JSClosureTypeEnum closure_type,
+#endif
                            int var_idx, JSAtom var_name,
                            BOOL is_const, BOOL is_lexical,
                            JSVarKindEnum var_kind)
@@ -33075,7 +33123,12 @@ static int resolve_scope_var(JSContext *ctx, JSFunctionDef *s,
             JSClosureVar *cv = &fd->closure_var[idx1];
             if (var_name == cv->var_name) {
                 if (fd != s) {
-                    JSClosureTypeEnum closure_type;
+                    
+#ifdef _MSC_VER
+  unsigned int closure_type;
+#else
+  JSClosureTypeEnum closure_type;
+#endif
                     if (cv->closure_type == JS_CLOSURE_GLOBAL ||
                         cv->closure_type == JS_CLOSURE_GLOBAL_DECL ||
                         cv->closure_type == JS_CLOSURE_GLOBAL_REF)
@@ -35864,7 +35917,12 @@ static int add_global_variables(JSContext *ctx, JSFunctionDef *fd)
     }
 
     if (need_global_closures) {
-        JSClosureTypeEnum closure_type;
+        
+#ifdef _MSC_VER
+  unsigned int closure_type;
+#else
+  JSClosureTypeEnum closure_type;
+#endif
         if (fd->module)
             closure_type = JS_CLOSURE_MODULE_DECL;
         else
@@ -43035,8 +43093,8 @@ static int64_t JS_FlattenIntoArray(JSContext *ctx, JSValueConst target,
         if (!JS_IsUndefined(mapperFunction)) {
             JSValueConst args[3] = { element, JS_NewInt64(ctx, sourceIndex), source };
             element = JS_Call(ctx, mapperFunction, thisArg, 3, args);
-            JS_FreeValue(ctx, (JSValue)args[0]);
-            JS_FreeValue(ctx, (JSValue)args[1]);
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
             if (JS_IsException(element))
                 return -1;
         }
@@ -45642,7 +45700,7 @@ static JSValue js_string_match(JSContext *ctx, JSValueConst this_val,
         str = js_new_string8(ctx, "g");
         if (JS_IsException(str))
             goto fail;
-        args[args_len++] = (JSValueConst)str;
+        args[args_len++] = str;
     }
     rx = JS_CallConstructor(ctx, ctx->regexp_ctor, args_len, args);
     JS_FreeValue(ctx, str);
@@ -46731,7 +46789,7 @@ static JSValue js_math_min_max(JSContext *ctx, JSValueConst this_val,
     uint32_t tag;
 
     if (unlikely(argc == 0)) {
-        return __JS_NewFloat64(ctx, is_max ? -1.0 / 0.0 : 1.0 / 0.0);
+        return __JS_NewFloat64(ctx, is_max ? -JS_INF : JS_INF);
     }
 
     tag = JS_VALUE_GET_TAG(argv[0]);
@@ -47145,9 +47203,19 @@ static uint64_t xorshift64star(uint64_t *pstate)
 
 static void js_random_init(JSContext *ctx)
 {
+#ifdef _MSC_VER
+    FILETIME ft;
+    ULARGE_INTEGER ui;
+    GetSystemTimeAsFileTime(&ft);
+    ui.LowPart = ft.dwLowDateTime;
+    ui.HighPart = ft.dwHighDateTime;
+    ui.QuadPart -= 116444736000000000ULL;
+    ctx->random_state = (int64_t)(ui.QuadPart / 10);
+#else
     struct timeval tv;
     gettimeofday(&tv, NULL);
     ctx->random_state = ((int64_t)tv.tv_sec * 1000000) + tv.tv_usec;
+#endif
     /* the state must be non zero */
     if (ctx->random_state == 0)
         ctx->random_state = 1;
@@ -47165,39 +47233,68 @@ static JSValue js_math_random(JSContext *ctx, JSValueConst this_val,
     return __JS_NewFloat64(ctx, u.d - 1.0);
 }
 
+/* TuxedoJS local patch: MSVC with /MD declares the UCRT math functions as
+   dllimport. Their address is not a constant expression in a static
+   initializer (C2099), so go through local wrappers. */
+static double js_math_c_fabs(double x) { return fabs(x); }
+static double js_math_c_floor(double x) { return floor(x); }
+static double js_math_c_ceil(double x) { return ceil(x); }
+static double js_math_c_sqrt(double x) { return sqrt(x); }
+static double js_math_c_acos(double x) { return acos(x); }
+static double js_math_c_asin(double x) { return asin(x); }
+static double js_math_c_atan(double x) { return atan(x); }
+static double js_math_c_atan2(double y, double x) { return atan2(y, x); }
+static double js_math_c_cos(double x) { return cos(x); }
+static double js_math_c_exp(double x) { return exp(x); }
+static double js_math_c_log(double x) { return log(x); }
+static double js_math_c_sin(double x) { return sin(x); }
+static double js_math_c_tan(double x) { return tan(x); }
+static double js_math_c_trunc(double x) { return trunc(x); }
+static double js_math_c_cosh(double x) { return cosh(x); }
+static double js_math_c_sinh(double x) { return sinh(x); }
+static double js_math_c_tanh(double x) { return tanh(x); }
+static double js_math_c_acosh(double x) { return acosh(x); }
+static double js_math_c_asinh(double x) { return asinh(x); }
+static double js_math_c_atanh(double x) { return atanh(x); }
+static double js_math_c_expm1(double x) { return expm1(x); }
+static double js_math_c_log1p(double x) { return log1p(x); }
+static double js_math_c_log2(double x) { return log2(x); }
+static double js_math_c_log10(double x) { return log10(x); }
+static double js_math_c_cbrt(double x) { return cbrt(x); }
+
 static const JSCFunctionListEntry js_math_funcs[] = {
     JS_CFUNC_MAGIC_DEF("min", 2, js_math_min_max, 0 ),
     JS_CFUNC_MAGIC_DEF("max", 2, js_math_min_max, 1 ),
-    JS_CFUNC_SPECIAL_DEF("abs", 1, f_f, fabs ),
-    JS_CFUNC_SPECIAL_DEF("floor", 1, f_f, floor ),
-    JS_CFUNC_SPECIAL_DEF("ceil", 1, f_f, ceil ),
+    JS_CFUNC_SPECIAL_DEF("abs", 1, f_f, js_math_c_fabs ),
+    JS_CFUNC_SPECIAL_DEF("floor", 1, f_f, js_math_c_floor ),
+    JS_CFUNC_SPECIAL_DEF("ceil", 1, f_f, js_math_c_ceil ),
     JS_CFUNC_SPECIAL_DEF("round", 1, f_f, js_math_round ),
-    JS_CFUNC_SPECIAL_DEF("sqrt", 1, f_f, sqrt ),
+    JS_CFUNC_SPECIAL_DEF("sqrt", 1, f_f, js_math_c_sqrt ),
 
-    JS_CFUNC_SPECIAL_DEF("acos", 1, f_f, acos ),
-    JS_CFUNC_SPECIAL_DEF("asin", 1, f_f, asin ),
-    JS_CFUNC_SPECIAL_DEF("atan", 1, f_f, atan ),
-    JS_CFUNC_SPECIAL_DEF("atan2", 2, f_f_f, atan2 ),
-    JS_CFUNC_SPECIAL_DEF("cos", 1, f_f, cos ),
-    JS_CFUNC_SPECIAL_DEF("exp", 1, f_f, exp ),
-    JS_CFUNC_SPECIAL_DEF("log", 1, f_f, log ),
+    JS_CFUNC_SPECIAL_DEF("acos", 1, f_f, js_math_c_acos ),
+    JS_CFUNC_SPECIAL_DEF("asin", 1, f_f, js_math_c_asin ),
+    JS_CFUNC_SPECIAL_DEF("atan", 1, f_f, js_math_c_atan ),
+    JS_CFUNC_SPECIAL_DEF("atan2", 2, f_f_f, js_math_c_atan2 ),
+    JS_CFUNC_SPECIAL_DEF("cos", 1, f_f, js_math_c_cos ),
+    JS_CFUNC_SPECIAL_DEF("exp", 1, f_f, js_math_c_exp ),
+    JS_CFUNC_SPECIAL_DEF("log", 1, f_f, js_math_c_log ),
     JS_CFUNC_SPECIAL_DEF("pow", 2, f_f_f, js_pow ),
-    JS_CFUNC_SPECIAL_DEF("sin", 1, f_f, sin ),
-    JS_CFUNC_SPECIAL_DEF("tan", 1, f_f, tan ),
+    JS_CFUNC_SPECIAL_DEF("sin", 1, f_f, js_math_c_sin ),
+    JS_CFUNC_SPECIAL_DEF("tan", 1, f_f, js_math_c_tan ),
     /* ES6 */
-    JS_CFUNC_SPECIAL_DEF("trunc", 1, f_f, trunc ),
+    JS_CFUNC_SPECIAL_DEF("trunc", 1, f_f, js_math_c_trunc ),
     JS_CFUNC_SPECIAL_DEF("sign", 1, f_f, js_math_sign ),
-    JS_CFUNC_SPECIAL_DEF("cosh", 1, f_f, cosh ),
-    JS_CFUNC_SPECIAL_DEF("sinh", 1, f_f, sinh ),
-    JS_CFUNC_SPECIAL_DEF("tanh", 1, f_f, tanh ),
-    JS_CFUNC_SPECIAL_DEF("acosh", 1, f_f, acosh ),
-    JS_CFUNC_SPECIAL_DEF("asinh", 1, f_f, asinh ),
-    JS_CFUNC_SPECIAL_DEF("atanh", 1, f_f, atanh ),
-    JS_CFUNC_SPECIAL_DEF("expm1", 1, f_f, expm1 ),
-    JS_CFUNC_SPECIAL_DEF("log1p", 1, f_f, log1p ),
-    JS_CFUNC_SPECIAL_DEF("log2", 1, f_f, log2 ),
-    JS_CFUNC_SPECIAL_DEF("log10", 1, f_f, log10 ),
-    JS_CFUNC_SPECIAL_DEF("cbrt", 1, f_f, cbrt ),
+    JS_CFUNC_SPECIAL_DEF("cosh", 1, f_f, js_math_c_cosh ),
+    JS_CFUNC_SPECIAL_DEF("sinh", 1, f_f, js_math_c_sinh ),
+    JS_CFUNC_SPECIAL_DEF("tanh", 1, f_f, js_math_c_tanh ),
+    JS_CFUNC_SPECIAL_DEF("acosh", 1, f_f, js_math_c_acosh ),
+    JS_CFUNC_SPECIAL_DEF("asinh", 1, f_f, js_math_c_asinh ),
+    JS_CFUNC_SPECIAL_DEF("atanh", 1, f_f, js_math_c_atanh ),
+    JS_CFUNC_SPECIAL_DEF("expm1", 1, f_f, js_math_c_expm1 ),
+    JS_CFUNC_SPECIAL_DEF("log1p", 1, f_f, js_math_c_log1p ),
+    JS_CFUNC_SPECIAL_DEF("log2", 1, f_f, js_math_c_log2 ),
+    JS_CFUNC_SPECIAL_DEF("log10", 1, f_f, js_math_c_log10 ),
+    JS_CFUNC_SPECIAL_DEF("cbrt", 1, f_f, js_math_c_cbrt ),
     JS_CFUNC_DEF("hypot", 2, js_math_hypot ),
     JS_CFUNC_DEF("random", 0, js_math_random ),
     JS_CFUNC_SPECIAL_DEF("f16round", 1, f_f, js_math_f16round ),
@@ -51532,7 +51629,7 @@ static JSValue js_weakref_new(JSContext *ctx, JSValueConst val)
     } else {
         assert(JS_IsUndefined(val));
     }
-    return (JSValue)val;
+    return val;
 }
 
 #define MAGIC_SET (1 << 0)
@@ -51662,7 +51759,7 @@ static JSValue map_normalize_key(JSContext *ctx, JSValue key)
 
 static JSValueConst map_normalize_key_const(JSContext *ctx, JSValueConst key)
 {
-    return (JSValueConst)map_normalize_key(ctx, (JSValue)key);
+    return map_normalize_key(ctx, key);
 }
 
 /* hash multipliers, same as the Linux kernel (see Knuth vol 3,
@@ -52095,7 +52192,7 @@ static JSValue js_map_forEach(JSContext *ctx, JSValueConst this_val,
                 args[0] = args[1];
             else
                 args[0] = JS_DupValue(ctx, mr->value);
-            args[2] = (JSValue)this_val;
+            args[2] = this_val;
             ret = JS_Call(ctx, func, this_arg, 3, (JSValueConst *)args);
             JS_FreeValue(ctx, args[0]);
             if (!magic)
@@ -53812,7 +53909,7 @@ static JSValue js_promise_all(JSContext *ctx, JSValueConst this_val,
                 goto fail_reject;
             }
             resolve_element_data[0] = JS_NewBool(ctx, FALSE);
-            resolve_element_data[1] = (JSValueConst)JS_NewInt32(ctx, index);
+            resolve_element_data[1] = JS_NewInt32(ctx, index);
             resolve_element_data[2] = values;
             resolve_element_data[3] = resolving_funcs[is_promise_any];
             resolve_element_data[4] = resolve_element_env;
@@ -54233,7 +54330,7 @@ static JSValue js_async_from_sync_iterator_unwrap_func_create(JSContext *ctx,
 {
     JSValueConst func_data[1];
 
-    func_data[0] = (JSValueConst)JS_NewBool(ctx, done);
+    func_data[0] = JS_NewBool(ctx, done);
     return JS_NewCFunctionData(ctx, js_async_from_sync_iterator_unwrap,
                                1, 0, 1, func_data);
 }
@@ -54776,7 +54873,7 @@ static const JSCFunctionListEntry js_global_funcs[] = {
     JS_CFUNC_MAGIC_DEF("encodeURIComponent", 1, js_global_encodeURI, 1 ),
     JS_CFUNC_DEF("escape", 1, js_global_escape ),
     JS_CFUNC_DEF("unescape", 1, js_global_unescape ),
-    JS_PROP_DOUBLE_DEF("Infinity", 1.0 / 0.0, 0 ),
+    JS_PROP_DOUBLE_DEF("Infinity", JS_INF, 0 ),
     JS_PROP_DOUBLE_DEF("NaN", NAN, 0 ),
     JS_PROP_UNDEFINED_DEF("undefined", 0 ),
     JS_PROP_STRING_DEF("[Symbol.toStringTag]", "global", JS_PROP_CONFIGURABLE ),
@@ -55168,9 +55265,19 @@ static JSValue get_date_string(JSContext *ctx, JSValueConst this_val,
 
 /* OS dependent: return the UTC time in ms since 1970. */
 static int64_t date_now(void) {
+#ifdef _MSC_VER
+    FILETIME ft;
+    ULARGE_INTEGER ui;
+    GetSystemTimeAsFileTime(&ft);
+    ui.LowPart = ft.dwLowDateTime;
+    ui.HighPart = ft.dwHighDateTime;
+    ui.QuadPart -= 116444736000000000ULL;
+    return (int64_t)(ui.QuadPart / 10000);
+#else
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return (int64_t)tv.tv_sec * 1000 + (tv.tv_usec / 1000);
+#endif
 }
 
 static JSValue js_date_constructor(JSContext *ctx, JSValueConst new_target,
@@ -58569,8 +58676,8 @@ static int js_TA_cmp_generic(const void *a, const void *b, void *opaque) {
             cmp = (a_idx > b_idx) - (a_idx < b_idx);
         }
     done:
-        JS_FreeValue(ctx, (JSValue)argv[0]);
-        JS_FreeValue(ctx, (JSValue)argv[1]);
+        JS_FreeValue(ctx, argv[0]);
+        JS_FreeValue(ctx, argv[1]);
     }
     return cmp;
 }
@@ -61195,3 +61302,8 @@ int JS_AddIntrinsicWeakRef(JSContext *ctx)
     JS_FreeValue(ctx, obj);
     return 0;
 }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+

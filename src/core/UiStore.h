@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Json.h"
 #include "core/Widgets.h"
 #include <functional>
@@ -45,6 +45,11 @@ public:
     bool json5() const { return json5_; }
     void setJson5(bool enabled) { json5_ = enabled; }
 
+    // Diagnostics : transmis au HandlerRunner lorsqu'il est installÃ©, sinon
+    // Ã©crits sur la sortie d'erreur. UtilisÃ©s par l'IHM et par le runtime JS.
+    void log(const std::string& level, const std::string& message);
+    void script(const std::string& data);
+
     void setViewport(int width, int height);
     Viewport viewport() const;
 
@@ -70,6 +75,7 @@ public:
     std::vector<Screen> snapshot() const;
     JsonValue values(const std::string& screenId) const;
     JsonValue allValues() const;
+    std::map<std::string, std::string> rawValues() const;
 
     void setValue(const std::string& screenId, const std::string& widgetId,
                   const std::string& value, bool commit);
@@ -112,3 +118,4 @@ private:
 };
 
 } // namespace sm
+
