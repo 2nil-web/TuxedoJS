@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "core/UiStore.h"
+#include "ssh/SshService.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -57,6 +58,8 @@ public:
     std::function<void(const std::string& text, bool newline)> onSend;
     std::function<void(const std::string& data)> onScript;
     std::function<void()> onExit;
+
+    SshService& ssh();
 
 private:
     struct Impl;

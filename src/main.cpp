@@ -2,7 +2,7 @@
 #include "core/QuickJsRuntime.h"
 #include "ui/WidgetRender.h"
 #include <FL/Fl.H>
-#include <FL/Fl_Window.H>
+#include <FL/Fl_Double_Window.H>
 #include <FL/Fl_Scroll.H>
 #include <FL/Fl_Multiline_Output.H>
 #include <FL/Fl_Button.H>
@@ -18,7 +18,7 @@ using namespace sm;
 
 static UiStore g_uiStore(false);
 static QuickJsRuntime* g_runtime = nullptr;
-static Fl_Window* g_window = nullptr;
+static Fl_Double_Window* g_window = nullptr;
 static Fl_Multiline_Output* g_logBox = nullptr;
 static Fl_Scroll* g_scroll = nullptr;
 static Fl_Group* g_content = nullptr;
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
     }
 
     Fl::scheme("gtk+");
-    auto* window = new Fl_Window(980, 700, "TuxedoJS for PC");
+    auto* window = new Fl_Double_Window(980, 700, "TuxedoJS for PC");
     g_window = window;
 
     auto* title = new Fl_Box(10, 10, 960, 28, "TuxedoJS for PC - QuickJS + FLTK");
@@ -234,6 +234,7 @@ int main(int argc, char** argv) {
     g_window = nullptr;
     return 0;
 }
+
 
 
 

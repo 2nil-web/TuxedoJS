@@ -1,6 +1,7 @@
 ﻿#include "core/QuickJsRuntime.h"
 #include "core/Json.h"
 #include "core/Widgets.h"
+#include "ssh/SshService.h"
 
 #include <quickjs/quickjs.h>
 
@@ -176,8 +177,17 @@ struct QuickJsRuntime::Impl {
         bool used = false;
     };
 
+    struct PendingPromise {
+        JSValue resolve = JS_UNDEFINED;
+        JSValue reject = JS_UNDEFINED;
+        std::string kind; // "connect" | "exec" | "shell"
+        std::string connId;
+        std::string shellId;
+    };
+
     QuickJsRuntime* owner = nullptr;
     UiStore& store;
+    SshService ssh;
 
     JSRuntime* rt = nullptr;
     JSContext* ctx = nullptr;
@@ -200,7 +210,14 @@ struct QuickJsRuntime::Impl {
     std::map<std::string, std::vector<JSValue>> listeners;
     std::vector<std::string> permissions;
 
-    Impl(QuickJsRuntime* o, UiStore& s) : owner(o), store(s) {}
+    // SSH
+    int nextReqId = 1;
+    std::map<int, PendingPromise> pending;
+    std::map<std::string, JSValue> shellObjects; // shellId -> JS object (shell)
+    std::map<std::string, std::vector<JSValue>> shellListeners; // "shellId:event" -> callbacks
+    std::string attachedShellId;
+
+    Impl(QuickJsRuntime* o, UiStore& s) : owner(o), store(s), ssh() {}
     ~Impl() { shutdown(); }
 
     void shutdown();
@@ -231,6 +248,16 @@ struct QuickJsRuntime::Impl {
                   JsonObjectOrdered& state,
                   bool& prevented,
                   bool& stopped);
+
+    // SSH helpers
+    JSValue makePromise(int reqId, const std::string& kind, const std::string& connId = {}, const std::string& shellId = {});
+    void rejectPending(int reqId, const std::string& name, const std::string& message);
+    void resolvePending(int reqId, JSValue value); // consumes value
+    void pumpSshEvents();
+    JSValue makeConnObject(const std::string& connId, const SshProfileInfo& info);
+    JSValue makeShellObject(const std::string& connId, const std::string& shellId, int cols, int rows);
+    void emitShellEvent(const std::string& shellId, const std::string& event, JSValue data); // consumes data
+    void clearSshState();
 };
 
 // ---------------------------------------------------------------------------
@@ -286,6 +313,14 @@ struct QuickJsApi {
 
 void QuickJsRuntime::Impl::shutdown() {
     if (ctx) {
+        ssh.shutdown();
+        for (auto& kv : pending) { JS_FreeValue(ctx, kv.second.resolve); JS_FreeValue(ctx, kv.second.reject); }
+        pending.clear();
+        for (auto& kv : shellListeners) { for (auto cb : kv.second) JS_FreeValue(ctx, cb); }
+        shellListeners.clear();
+        for (auto& kv : shellObjects) JS_FreeValue(ctx, kv.second);
+        shellObjects.clear();
+        attachedShellId.clear();
         for (auto& kv : listeners) {
             for (JSValue fn : kv.second) JS_FreeValue(ctx, fn);
         }
@@ -583,6 +618,8 @@ bool QuickJsRuntime::Impl::eval(const std::string& source, const std::string& fi
 
 void QuickJsRuntime::Impl::pump() {
     if (!ctx) return;
+
+    pumpSshEvents();
 
     JSContext* jobCtx = nullptr;
     int status;
@@ -1061,54 +1098,298 @@ JSValue QuickJsApi::clearInterval(JSContext* ctx, JSValueConst, int argc, JSValu
 }
 
 // ---------------------------------------------------------------------------
-// QuickJsApi:: SSH (stubs v1 : aucune clÃ© n'est exposÃ©e au script)
+// SSH helpers (runtime, cote JS thread)
 // ---------------------------------------------------------------------------
 
-JSValue QuickJsApi::sshProfiles(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    return JS_NewArray(ctx);
-}
-
-JSValue QuickJsApi::sshProfile(JSContext*, JSValueConst, int, JSValueConst*) {
-    return JS_NULL;
-}
-
-JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    auto* self = impl(ctx);
-    std::string name = "SshError";
-    std::string message = "SSH n'est pas encore active dans ce build de TuxedoJS.";
-
-    if (!self) {
-        return JS_ThrowInternalError(ctx, "SSH runtime unavailable");
-    }
-    if (!self->hasPermission("ssh.connect")) {
-        name = "PermissionError";
-        message = "permission 'ssh.connect' absente de l'en-tete tuxedo:permissions";
-    }
-
-    self->owner->log("error", name + ": " + message);
-    self->dispatchEvent("error", errorPayload(message, "ssh"));
-
+static JSValue makeJsError(JSContext* ctx, const std::string& name, const std::string& message) {
     JSValue error = JS_NewError(ctx);
     JS_SetPropertyStr(ctx, error, "name", JS_NewString(ctx, name.c_str()));
     JS_SetPropertyStr(ctx, error, "message", JS_NewString(ctx, message.c_str()));
+    return error;
+}
 
-    JSValue functions[2] = { JS_UNDEFINED, JS_UNDEFINED };
-    JSValue promise = JS_NewPromiseCapability(ctx, functions);
-    JSValue argument = error;
-    JSValue ignored = JS_Call(ctx, functions[1], JS_UNDEFINED, 1, &argument);
-    JS_FreeValue(ctx, ignored);
-    JS_FreeValue(ctx, functions[0]);
-    JS_FreeValue(ctx, functions[1]);
-    JS_FreeValue(ctx, error);
+JSValue QuickJsRuntime::Impl::makePromise(int reqId, const std::string& kind,
+                                          const std::string& connId, const std::string& shellId) {
+    JSValue funcs[2] = { JS_UNDEFINED, JS_UNDEFINED };
+    JSValue promise = JS_NewPromiseCapability(ctx, funcs);
+    if (JS_IsException(promise)) { JS_FreeValue(ctx, funcs[0]); JS_FreeValue(ctx, funcs[1]); return promise; }
+    PendingPromise p; p.resolve = JS_DupValue(ctx, funcs[0]); p.reject = JS_DupValue(ctx, funcs[1]); p.kind = kind; p.connId = connId; p.shellId = shellId;
+    pending[reqId] = p;
+    JS_FreeValue(ctx, funcs[0]); JS_FreeValue(ctx, funcs[1]);
     return promise;
 }
 
-JSValue QuickJsApi::sshAttach(JSContext*, JSValueConst, int, JSValueConst*) {
+void QuickJsRuntime::Impl::rejectPending(int reqId, const std::string& name, const std::string& message) {
+    auto it = pending.find(reqId); if (it == pending.end()) return; PendingPromise p = it->second; pending.erase(it);
+    JSValue err = makeJsError(ctx, name, message); JSValue ret = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &err);
+    JS_FreeValue(ctx, ret); JS_FreeValue(ctx, err); JS_FreeValue(ctx, p.resolve); JS_FreeValue(ctx, p.reject);
+}
+
+void QuickJsRuntime::Impl::resolvePending(int reqId, JSValue value) {
+    auto it = pending.find(reqId); if (it == pending.end()) { JS_FreeValue(ctx, value); return; } PendingPromise p = it->second; pending.erase(it);
+    JSValue ret = JS_Call(ctx, p.resolve, JS_UNDEFINED, 1, &value);
+    JS_FreeValue(ctx, ret); JS_FreeValue(ctx, value); JS_FreeValue(ctx, p.resolve); JS_FreeValue(ctx, p.reject);
+}
+
+void QuickJsRuntime::Impl::emitShellEvent(const std::string& shellId, const std::string& event, JSValue data) {
+    const std::string key = shellId + ":" + event;
+    auto it = shellListeners.find(key);
+    if (it == shellListeners.end() || it->second.empty()) { JS_FreeValue(ctx, data); return; }
+    std::vector<JSValue> cbs = it->second;
+    for (JSValue cb : cbs) {
+        JSValue dupCb = JS_DupValue(ctx, cb); JSValue arg = JS_DupValue(ctx, data);
+        JSValue ret = JS_Call(ctx, dupCb, JS_UNDEFINED, 1, &arg);
+        if (JS_IsException(ret)) { JSValue ex = JS_GetException(ctx); JS_FreeValue(ctx, ex); }
+        JS_FreeValue(ctx, ret); JS_FreeValue(ctx, arg); JS_FreeValue(ctx, dupCb);
+    }
+    JS_FreeValue(ctx, data);
+}
+
+void QuickJsRuntime::Impl::clearSshState() {
+    ssh.shutdown();
+    for (auto& kv : pending) {
+        JSValue err = makeJsError(ctx, "SshError", "Runtime reset");
+        JSValue ret = JS_Call(ctx, kv.second.reject, JS_UNDEFINED, 1, &err);
+        JS_FreeValue(ctx, ret); JS_FreeValue(ctx, err); JS_FreeValue(ctx, kv.second.resolve); JS_FreeValue(ctx, kv.second.reject);
+    }
+    pending.clear();
+    for (auto& kv : shellListeners) { for (JSValue cb : kv.second) JS_FreeValue(ctx, cb); }
+    shellListeners.clear();
+    for (auto& kv : shellObjects) JS_FreeValue(ctx, kv.second);
+    shellObjects.clear();
+    attachedShellId.clear();
+}
+
+static JSValue jsConnExec(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsConnShell(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsConnClose(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsConnOn(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsShellWrite(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsShellResize(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsShellClose(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsShellOn(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+static JSValue jsShellOnData(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*);
+
+static std::string getStrProp(JSContext* ctx, JSValueConst obj, const char* name) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, name); std::string s = toCString(ctx, v); JS_FreeValue(ctx, v); return s;
+}
+
+JSValue QuickJsRuntime::Impl::makeConnObject(const std::string& connId, const SshProfileInfo& info) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "id", JS_NewString(ctx, connId.c_str()));
+    JS_SetPropertyStr(ctx, obj, "_id", JS_NewString(ctx, connId.c_str()));
+    JS_SetPropertyStr(ctx, obj, "connected", JS_NewBool(ctx, 1));
+    JSValue profile = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, profile, "id", JS_NewString(ctx, info.id.c_str()));
+    JS_SetPropertyStr(ctx, profile, "name", JS_NewString(ctx, info.name.c_str()));
+    JS_SetPropertyStr(ctx, profile, "host", JS_NewString(ctx, info.host.c_str()));
+    JS_SetPropertyStr(ctx, profile, "port", JS_NewInt32(ctx, info.port));
+    JS_SetPropertyStr(ctx, profile, "user", JS_NewString(ctx, info.user.c_str()));
+    JS_SetPropertyStr(ctx, profile, "auth", JS_NewString(ctx, info.auth.c_str()));
+    JS_SetPropertyStr(ctx, profile, "hasSecret", JS_NewBool(ctx, info.hasSecret));
+    JS_SetPropertyStr(ctx, obj, "profile", profile);
+    JS_SetPropertyStr(ctx, obj, "exec", JS_NewCFunctionData(ctx, &jsConnExec, 2, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "shell", JS_NewCFunctionData(ctx, &jsConnShell, 1, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "close", JS_NewCFunctionData(ctx, &jsConnClose, 0, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "on", JS_NewCFunctionData(ctx, &jsConnOn, 2, 0, 0, nullptr));
+    return obj;
+}
+
+JSValue QuickJsRuntime::Impl::makeShellObject(const std::string& connId, const std::string& shellId, int cols, int rows) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "id", JS_NewString(ctx, shellId.c_str()));
+    JS_SetPropertyStr(ctx, obj, "_connId", JS_NewString(ctx, connId.c_str()));
+    JS_SetPropertyStr(ctx, obj, "cols", JS_NewInt32(ctx, cols));
+    JS_SetPropertyStr(ctx, obj, "rows", JS_NewInt32(ctx, rows));
+    JS_SetPropertyStr(ctx, obj, "write", JS_NewCFunctionData(ctx, &jsShellWrite, 1, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "resize", JS_NewCFunctionData(ctx, &jsShellResize, 2, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "close", JS_NewCFunctionData(ctx, &jsShellClose, 0, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "on", JS_NewCFunctionData(ctx, &jsShellOn, 2, 0, 0, nullptr));
+    JS_SetPropertyStr(ctx, obj, "onData", JS_NewCFunctionData(ctx, &jsShellOnData, 1, 0, 0, nullptr));
+    shellObjects[shellId] = JS_DupValue(ctx, obj);
+    return obj;
+}
+
+static JSValue jsConnExec(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_ThrowInternalError(ctx, "no runtime");
+    if (!self->hasPermission("ssh.exec")) { JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx,"PermissionError","permission 'ssh.exec' absente de l'en-tete tuxedo:permissions"); JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]); return p; }
+    const std::string connId = getStrProp(ctx, this_val, "_id");
+    std::string command = argc > 0 ? toCString(ctx, argv[0]) : "";
+    int timeoutMs = 30000; size_t maxBytes = 1024 * 1024; std::string stdinData;
+    if (argc > 1 && JS_IsObject(argv[1])) { JSValue v; v=JS_GetPropertyStr(ctx,argv[1],"timeoutMs"); if(JS_IsNumber(v)){int64_t t=30000; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"maxBytes"); if(JS_IsNumber(v)){int64_t m=1048576; JS_ToInt64(ctx,&m,v); if(m>0) maxBytes=(size_t)m;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"stdin"); if(JS_IsString(v)) stdinData=toCString(ctx,v); JS_FreeValue(ctx,v); }
+    auto conn = self->ssh.get(connId);
+    if (!conn) { JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx,"SshError","Connexion SSH inconnue/fermee"); JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]); return p; }
+    const int reqId = self->nextReqId++; JSValue promise = self->makePromise(reqId, "exec", connId); conn->requestExec(reqId, command, timeoutMs, maxBytes, stdinData); return promise;
+}
+
+static JSValue jsConnShell(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_ThrowInternalError(ctx, "no runtime");
+    if (!self->hasPermission("ssh.shell")) { JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx,"PermissionError","permission 'ssh.shell' absente de l'en-tete tuxedo:permissions"); JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]); return p; }
+    const std::string connId = getStrProp(ctx, this_val, "_id");
+    int cols = 100, rows = 30; std::string term = "xterm-256color";
+    if (argc > 0 && JS_IsObject(argv[0])) { JSValue v; v=JS_GetPropertyStr(ctx,argv[0],"cols"); if(JS_IsNumber(v)){int32_t n=100; JS_ToInt32(ctx,&n,v); cols=n;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"rows"); if(JS_IsNumber(v)){int32_t n=30; JS_ToInt32(ctx,&n,v); rows=n;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"term"); if(JS_IsString(v)) term=toCString(ctx,v); JS_FreeValue(ctx,v); }
+    auto conn = self->ssh.get(connId);
+    if (!conn) { JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx,"SshError","Connexion SSH inconnue/fermee"); JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]); return p; }
+    const int reqId = self->nextReqId++; JSValue promise = self->makePromise(reqId, "shell", connId); conn->requestOpenShell(reqId, cols, rows, term); return promise;
+}
+
+static JSValue jsConnClose(JSContext* ctx, JSValueConst this_val, int, JSValueConst*, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_UNDEFINED; const std::string connId = getStrProp(ctx, this_val, "_id");
+    auto conn = self->ssh.get(connId); if (conn) conn->requestClose();
+    JSValue dup = JS_DupValue(ctx, this_val); JS_SetPropertyStr(ctx, dup, "connected", JS_NewBool(ctx, 0)); JS_FreeValue(ctx, dup); return JS_UNDEFINED;
+}
+static JSValue jsConnOn(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self || argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) return JS_UNDEFINED;
+    const std::string connId = getStrProp(ctx, this_val, "_id"); const std::string event = toCString(ctx, argv[0]);
+    self->shellListeners[connId + ":" + event].push_back(JS_DupValue(ctx, argv[1])); return JS_UNDEFINED;
+}
+static JSValue jsShellWrite(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_UNDEFINED; if (!self->hasPermission("ssh.shell")) return JS_ThrowTypeError(ctx, "PermissionError: ssh.shell");
+    const std::string shellId = getStrProp(ctx, this_val, "id"); const std::string connId = getStrProp(ctx, this_val, "_connId"); std::string text = argc > 0 ? toCString(ctx, argv[0]) : "";
+    auto conn = self->ssh.get(connId); if (conn) conn->requestShellWrite(shellId, text); return JS_UNDEFINED;
+}
+static JSValue jsShellResize(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_UNDEFINED; if (!self->hasPermission("ssh.shell")) return JS_ThrowTypeError(ctx, "PermissionError: ssh.shell");
+    const std::string shellId = getStrProp(ctx, this_val, "id"); const std::string connId = getStrProp(ctx, this_val, "_connId"); int cols=100, rows=30; if(argc>0) JS_ToInt32(ctx,&cols,argv[0]); if(argc>1) JS_ToInt32(ctx,&rows,argv[1]);
+    auto conn = self->ssh.get(connId); if (conn) conn->requestShellResize(shellId, cols, rows);
+    JSValue dup = JS_DupValue(ctx, this_val); JS_SetPropertyStr(ctx, dup, "cols", JS_NewInt32(ctx, cols)); JS_SetPropertyStr(ctx, dup, "rows", JS_NewInt32(ctx, rows)); JS_FreeValue(ctx, dup); return JS_UNDEFINED;
+}
+static JSValue jsShellClose(JSContext* ctx, JSValueConst this_val, int, JSValueConst*, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self) return JS_UNDEFINED; const std::string shellId = getStrProp(ctx, this_val, "id"); const std::string connId = getStrProp(ctx, this_val, "_connId");
+    auto conn = self->ssh.get(connId); if (conn) conn->requestShellClose(shellId); if (self->attachedShellId == shellId) self->attachedShellId.clear(); return JS_UNDEFINED;
+}
+static JSValue jsShellOn(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self || argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) return JS_UNDEFINED;
+    const std::string shellId = getStrProp(ctx, this_val, "id"); const std::string event = toCString(ctx, argv[0]); self->shellListeners[shellId + ":" + event].push_back(JS_DupValue(ctx, argv[1])); return JS_UNDEFINED;
+}
+static JSValue jsShellOnData(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int, JSValue*) {
+    auto* self = QuickJsApi::impl(ctx); if (!self || argc < 1 || !JS_IsFunction(ctx, argv[0])) return JS_UNDEFINED;
+    const std::string shellId = getStrProp(ctx, this_val, "id"); self->shellListeners[shellId + ":data"].push_back(JS_DupValue(ctx, argv[0])); return JS_UNDEFINED;
+}
+
+void QuickJsRuntime::Impl::pumpSshEvents() {
+    if (!ctx) return;
+    auto events = ssh.poll();
+    for (auto& ev : events) {
+        switch (ev.kind) {
+            case SshEvent::Kind::Connected: {
+                auto it = pending.find(ev.reqId); std::string kind = (it != pending.end()) ? it->second.kind : std::string();
+                if (kind == "connect") {
+                    auto conn = ssh.get(ev.connId); SshProfileInfo info;
+                    if (conn) { const auto& p = conn->profile(); info.id=p.id; info.name=p.displayName(); info.host=p.host; info.port=p.port; info.user=p.user; info.auth=p.useKey?"key":"password"; info.hasSecret=p.useKey?!p.keyFile.empty():false; }
+                    JSValue obj = makeConnObject(ev.connId, info); resolvePending(ev.reqId, obj);
+                }
+                break;
+            }
+            case SshEvent::Kind::ConnectError:
+                rejectPending(ev.reqId, ev.name.empty()?"SshError":ev.name, ev.message); break;
+            case SshEvent::Kind::ExecDone: {
+                if (ev.exec.ok) {
+                    JSValue obj = JS_NewObject(ctx);
+                    JS_SetPropertyStr(ctx, obj, "code", JS_NewInt32(ctx, ev.exec.code));
+                    JS_SetPropertyStr(ctx, obj, "stdout", JS_NewStringLen(ctx, ev.exec.out.data(), ev.exec.out.size()));
+                    JS_SetPropertyStr(ctx, obj, "stderr", JS_NewStringLen(ctx, ev.exec.err.data(), ev.exec.err.size()));
+                    JS_SetPropertyStr(ctx, obj, "truncated", JS_NewBool(ctx, ev.exec.truncated));
+                    resolvePending(ev.reqId, obj);
+                } else {
+                    rejectPending(ev.reqId, ev.exec.name.empty()?"SshError":ev.exec.name, ev.exec.message);
+                }
+                break;
+            }
+            case SshEvent::Kind::ShellOpened: {
+                auto it = pending.find(ev.reqId); std::string connId = (it != pending.end()) ? it->second.connId : ev.connId;
+                JSValue shellObj = makeShellObject(connId, ev.shellId, ev.cols, ev.rows); resolvePending(ev.reqId, shellObj); break;
+            }
+            case SshEvent::Kind::ShellError:
+                rejectPending(ev.reqId, ev.name.empty()?"SshError":ev.name, ev.message); break;
+            case SshEvent::Kind::ShellData: {
+                JSValue data = JS_NewStringLen(ctx, ev.text.data(), ev.text.size()); emitShellEvent(ev.shellId, "data", data); break;
+            }
+            case SshEvent::Kind::ShellClose: {
+                JSValue data = JS_NewObject(ctx); JS_SetPropertyStr(ctx, data, "id", JS_NewString(ctx, ev.shellId.c_str()));
+                emitShellEvent(ev.shellId, "close", data);
+                { auto itObj = shellObjects.find(ev.shellId); if (itObj != shellObjects.end()) { JS_FreeValue(ctx, itObj->second); shellObjects.erase(itObj); }
+                  std::vector<std::string> keys; for (auto& kv : shellListeners) if (kv.first.rfind(ev.shellId + ":", 0) == 0) keys.push_back(kv.first);
+                  for (auto& k : keys) { for (auto cb : shellListeners[k]) JS_FreeValue(ctx, cb); shellListeners.erase(k); }
+                  if (attachedShellId == ev.shellId) attachedShellId.clear(); }
+                break;
+            }
+            case SshEvent::Kind::ConnClosed: {
+                JSValue data = JS_NewObject(ctx); JS_SetPropertyStr(ctx, data, "id", JS_NewString(ctx, ev.connId.c_str()));
+                auto it = shellListeners.find(ev.connId + ":close");
+                if (it != shellListeners.end()) { std::vector<JSValue> cbs = it->second; for (JSValue cb : cbs) { JSValue dupCb=JS_DupValue(ctx,cb); JSValue arg=JS_DupValue(ctx,data); JSValue ret=JS_Call(ctx,dupCb,JS_UNDEFINED,1,&arg); if(JS_IsException(ret)){JSValue ex=JS_GetException(ctx); JS_FreeValue(ctx,ex);} JS_FreeValue(ctx,ret); JS_FreeValue(ctx,arg); JS_FreeValue(ctx,dupCb); } }
+                JS_FreeValue(ctx, data); ssh.remove(ev.connId); break;
+            }
+            case SshEvent::Kind::ConnError:
+                rejectPending(ev.reqId, ev.name.empty()?"SshError":ev.name, ev.message); break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// QuickJsApi:: SSH
+// ---------------------------------------------------------------------------
+
+static JSValue jsProfileToObject(JSContext* ctx, const SshProfileInfo& p) {
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "id", JS_NewString(ctx, p.id.c_str()));
+    JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, p.name.c_str()));
+    JS_SetPropertyStr(ctx, o, "host", JS_NewString(ctx, p.host.c_str()));
+    JS_SetPropertyStr(ctx, o, "port", JS_NewInt32(ctx, p.port));
+    JS_SetPropertyStr(ctx, o, "user", JS_NewString(ctx, p.user.c_str()));
+    JS_SetPropertyStr(ctx, o, "auth", JS_NewString(ctx, p.auth.c_str()));
+    JS_SetPropertyStr(ctx, o, "hasSecret", JS_NewBool(ctx, p.hasSecret));
+    return o;
+}
+
+JSValue QuickJsApi::sshProfiles(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* self = impl(ctx); JSValue arr = JS_NewArray(ctx); if (!self) return arr;
+    if (!self->hasPermission("ssh.connect")) return arr;
+    auto list = self->ssh.listProfiles(); uint32_t i = 0; for (auto& p : list) JS_SetPropertyUint32(ctx, arr, i++, jsProfileToObject(ctx, p));
+    return arr;
+}
+
+JSValue QuickJsApi::sshProfile(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = impl(ctx); if (!self || argc < 1 || !JS_IsString(argv[0])) return JS_NULL;
+    if (!self->hasPermission("ssh.connect")) return JS_NULL;
+    const std::string id = toCString(ctx, argv[0]); auto p = self->ssh.profileInfo(id); if (!p) return JS_NULL; return jsProfileToObject(ctx, *p);
+}
+
+JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = impl(ctx); if (!self) return JS_ThrowInternalError(ctx, "SSH runtime unavailable");
+    if (!self->hasPermission("ssh.connect")) {
+        JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx,"PermissionError","permission 'ssh.connect' absente de l'en-tete tuxedo:permissions");
+        JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]);
+        self->dispatchEvent("error", errorPayload("permission 'ssh.connect' absente", "ssh")); return p;
+    }
+    std::string profileId, host, user, password, knownHost = "tofu"; int port = 22;
+    if (argc >= 1 && JS_IsString(argv[0])) {
+        profileId = toCString(ctx, argv[0]);
+        if (argc >= 2 && JS_IsObject(argv[1])) { JSValue v; v=JS_GetPropertyStr(ctx,argv[1],"profile"); if(JS_IsString(v)) profileId=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"host"); if(JS_IsString(v)) host=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"port"); if(JS_IsNumber(v)){int32_t n=22; JS_ToInt32(ctx,&n,v); port=n;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"user"); if(JS_IsString(v)) user=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"password"); if(JS_IsString(v)) password=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[1],"knownHost"); if(JS_IsString(v)) knownHost=toCString(ctx,v); JS_FreeValue(ctx,v); }
+    } else if (argc >= 1 && JS_IsObject(argv[0])) {
+        JSValue v; v=JS_GetPropertyStr(ctx,argv[0],"profile"); if(JS_IsString(v)) profileId=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"host"); if(JS_IsString(v)) host=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"port"); if(JS_IsNumber(v)){int32_t n=22; JS_ToInt32(ctx,&n,v); port=n;} JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"user"); if(JS_IsString(v)) user=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"password"); if(JS_IsString(v)) password=toCString(ctx,v); JS_FreeValue(ctx,v); v=JS_GetPropertyStr(ctx,argv[0],"knownHost"); if(JS_IsString(v)) knownHost=toCString(ctx,v); JS_FreeValue(ctx,v);
+    }
+    std::string errName, errMsg; const int reqId = self->nextReqId++; std::string connId;
+    if (!profileId.empty()) connId = self->ssh.connectProfile(profileId, reqId, errName, errMsg, knownHost);
+    else if (!host.empty()) connId = self->ssh.connectAdHoc(host, port, user, password, reqId, errName, errMsg, knownHost);
+    else { errName="ProfileError"; errMsg="profileId ou host requis"; }
+    if (connId.empty()) {
+        JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx, errName.empty()?"SshError":errName, errMsg.empty()?"Connexion impossible":errMsg);
+        JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]);
+        self->dispatchEvent("error", errorPayload(errMsg, "ssh")); return p;
+    }
+    return self->makePromise(reqId, "connect", connId);
+}
+
+JSValue QuickJsApi::sshAttach(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = impl(ctx); if (!self) return JS_UNDEFINED;
+    if (argc < 1 || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) { self->attachedShellId.clear(); return JS_UNDEFINED; }
+    if (JS_IsObject(argv[0])) self->attachedShellId = getStrProp(ctx, argv[0], "id");
     return JS_UNDEFINED;
 }
 
-JSValue QuickJsApi::sshDetach(JSContext*, JSValueConst, int, JSValueConst*) {
-    return JS_UNDEFINED;
+JSValue QuickJsApi::sshDetach(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* self = impl(ctx); if (self) self->attachedShellId.clear(); return JS_UNDEFINED;
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,6 +1533,7 @@ bool QuickJsRuntime::evalFile(const std::string& path, std::string& error) {
 void QuickJsRuntime::pump() { impl_->pump(); }
 
 void QuickJsRuntime::setViewport(int width, int height) { impl_->setViewport(width, height); }
+SshService& QuickJsRuntime::ssh() { return impl_->ssh; }
 
 void QuickJsRuntime::requestExit(int code) {
     impl_->exitRequested = true;

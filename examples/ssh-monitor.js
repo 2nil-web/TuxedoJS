@@ -4,7 +4,7 @@
 
 // tuxedo:permissions ["ssh.connect", "ssh.exec", "ssh.shell"]
 
-const PROFILE_ID = "nas";
+const PROFILE_ID = "0098a2044f919eab2b0cc7c067346e63";
 
 tux.render({
   v: 1,
@@ -51,6 +51,7 @@ async function main() {
     });
 
     shell.write("while true; do date '+%H:%M:%S'; uptime; sleep 5; done\n");
+    //shell.write("while true; do ls -la; sleep 2; done\n");
   } catch (err) {
     tux.setWidget("monitor", "host", {
       text: "Erreur SSH : " + err.name + " — " + err.message
