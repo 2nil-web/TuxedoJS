@@ -209,6 +209,8 @@ struct QuickJsRuntime::Impl {
     int nextTimerId = 1;
     std::map<std::string, std::vector<JSValue>> listeners;
     std::vector<std::string> permissions;
+    std::vector<std::string> extraPermissions; // accordees par le magasin
+    std::string startupFunction; // vide => "main"
 
     // SSH
     int nextReqId = 1;
@@ -527,9 +529,13 @@ void QuickJsRuntime::Impl::parsePermissions(const std::string& source) {
                 }
             }
         } catch (const std::exception&) {
-            // En-tÃªte illisible : on conserve les permissions implicites.
+            // En-tete illisible : on conserve les permissions implicites.
         }
         break;
+    }
+    // Les permissions du magasin remplacent l'en-tete quand elles sont definies.
+    if (!extraPermissions.empty()) {
+        permissions = extraPermissions;
     }
 }
 
@@ -587,20 +593,25 @@ bool QuickJsRuntime::Impl::eval(const std::string& source, const std::string& fi
     JS_FreeValue(ctx, value);
 
     if (callMain) {
+        const std::string fnName = startupFunction.empty() ? "main" : startupFunction;
         JSValue global = JS_GetGlobalObject(ctx);
-        JSValue mainFn = JS_GetPropertyStr(ctx, global, "main");
+        JSValue startFn = JS_GetPropertyStr(ctx, global, fnName.c_str());
         JS_FreeValue(ctx, global);
-        if (JS_IsFunction(ctx, mainFn)) {
-            JSValue result = JS_Call(ctx, mainFn, JS_UNDEFINED, 0, nullptr);
+        if (JS_IsFunction(ctx, startFn)) {
+            JSValue result = JS_Call(ctx, startFn, JS_UNDEFINED, 0, nullptr);
             if (JS_IsException(result)) {
                 error = takeException();
                 JS_FreeValue(ctx, result);
-                JS_FreeValue(ctx, mainFn);
+                JS_FreeValue(ctx, startFn);
                 return false;
             }
             JS_FreeValue(ctx, result);
+        } else if (!startupFunction.empty()) {
+            JS_FreeValue(ctx, startFn);
+            error = "Fonction de demarrage introuvable: " + startupFunction;
+            return false;
         }
-        JS_FreeValue(ctx, mainFn);
+        JS_FreeValue(ctx, startFn);
     }
 
     // DÃ©marre les Ã©ventuelles continuations asynchrones (main async, etc.).
@@ -1514,6 +1525,15 @@ bool QuickJsRuntime::init(std::string& error) { return impl_->init(error); }
 bool QuickJsRuntime::reset(std::string& error) { return impl_->reset(error); }
 bool QuickJsRuntime::installApi(std::string& error) { return impl_->installApi(error); }
 
+void QuickJsRuntime::addPermissions(const std::vector<std::string>& perms) {
+    for (const auto& p : perms) {
+        if (std::find(impl_->extraPermissions.begin(), impl_->extraPermissions.end(), p) == impl_->extraPermissions.end())
+            impl_->extraPermissions.push_back(p);
+    }
+}
+void QuickJsRuntime::setPermissions(const std::vector<std::string>& perms) { impl_->extraPermissions = perms; }
+void QuickJsRuntime::setStartupFunction(const std::string& name) { impl_->startupFunction = name; }
+
 bool QuickJsRuntime::evalSource(const std::string& source, const std::string& filename,
                                 std::string& error) {
     return impl_->eval(source, filename, true, error);
@@ -1528,6 +1548,26 @@ bool QuickJsRuntime::evalFile(const std::string& path, std::string& error) {
     std::ostringstream buffer;
     buffer << input.rdbuf();
     return impl_->eval(buffer.str(), path, true, error);
+}
+
+bool QuickJsRuntime::evalCommand(const std::string& source, std::string& error) {
+    if (!impl_->ctx) { error = "JS context not initialized"; return false; }
+    JSValue value = JS_Eval(impl_->ctx, source.c_str(), source.size(), "<debug>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(value)) {
+        error = impl_->takeException();
+        JS_FreeValue(impl_->ctx, value);
+        return false;
+    }
+    JS_FreeValue(impl_->ctx, value);
+    JSContext* jobCtx = nullptr;
+    int status;
+    while ((status = JS_ExecutePendingJob(impl_->rt, &jobCtx)) != 0) {
+        if (status < 0) {
+            std::string message = jobCtx ? toCString(jobCtx, JS_GetException(jobCtx)) : std::string("promise rejection");
+            log("error", "promise: " + message);
+        }
+    }
+    return true;
 }
 
 void QuickJsRuntime::pump() { impl_->pump(); }

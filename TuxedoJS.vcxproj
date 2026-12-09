@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -51,7 +51,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>false</SDLCheck>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE;NOMINMAX;WIN32;_WIN64;_WINDOWS;CONFIG_VERSION=&quot;2026-06-04&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE;NOMINMAX;WIN32;_WIN64;_WINDOWS;CONFIG_VERSION=&quot;2026-06-04&quot;;TUXJS_EMBEDDED_PNG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc11</LanguageStandard_C>
@@ -73,7 +73,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>false</SDLCheck>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE;NOMINMAX;WIN32;_WIN64;_WINDOWS;NDEBUG;CONFIG_VERSION=&quot;2026-06-04&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE;NOMINMAX;WIN32;_WIN64;_WINDOWS;NDEBUG;CONFIG_VERSION=&quot;2026-06-04&quot;;TUXJS_EMBEDDED_PNG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc11</LanguageStandard_C>
@@ -105,8 +105,14 @@
     <ClCompile Include="src\core\UiStore.cpp" />
     <ClCompile Include="src\core\Widgets.cpp" />
     <ClCompile Include="src\data\Store.cpp" />
+    <ClCompile Include="src\data\ScriptStore.cpp" />
+    <ClCompile Include="src\net\WakeOnLan.cpp" />
     <ClCompile Include="src\ssh\SshService.cpp" />
     <ClCompile Include="src\ui\WidgetRender.cpp" />
+    <ClCompile Include="src\ui\AppIcon.cpp" />
+    <ClCompile Include="src\ui\Cli.cpp" />
+    <ClCompile Include="src\i18n\I18n.cpp" />
+    <ClCompile Include="src\i18n\catalog_data.cpp" />
   </ItemGroup>
   <ItemGroup Label="QuickJS C Sources">
     <ClCompile Include="third_party\quickjs\quickjs.c">
@@ -140,8 +146,14 @@
     <ClInclude Include="src\core\Version.h" />
     <ClInclude Include="src\core\Widgets.h" />
     <ClInclude Include="src\data\Store.h" />
+    <ClInclude Include="src\data\ScriptStore.h" />
+    <ClInclude Include="src\net\WakeOnLan.h" />
     <ClInclude Include="src\ssh\SshService.h" />
     <ClInclude Include="src\ui\WidgetRender.h" />
+    <ClInclude Include="src\ui\AppIcon.h" />
+    <ClInclude Include="src\ui\Cli.h" />
+    <ClInclude Include="src\i18n\I18n.h" />
+    <ClInclude Include="src\i18n\catalog_data.h" />
   </ItemGroup>
   <ItemGroup Label="Resource Files">
     <ResourceCompile Include="msvc\TuxedoJS.rc" />

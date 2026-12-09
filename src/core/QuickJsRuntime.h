@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace sm {
 
@@ -27,8 +28,16 @@ public:
     bool reset(std::string& error);
     bool installApi(std::string& error);
 
+    // Permissions supplémentaires accordées par le magasin (union avec l'en-tête du script).
+    void addPermissions(const std::vector<std::string>& perms);
+    void setPermissions(const std::vector<std::string>& perms);
+    // Nom de la fonction de démarrage (vide => "main" si présente).
+    void setStartupFunction(const std::string& name);
+
     bool evalFile(const std::string& path, std::string& error);
     bool evalSource(const std::string& source, const std::string& filename, std::string& error);
+    // Évalue du code dans le contexte courant sans appeler la fonction de démarrage.
+    bool evalCommand(const std::string& source, std::string& error);
 
     void pump();
     void setViewport(int width, int height);

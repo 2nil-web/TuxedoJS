@@ -47,8 +47,8 @@ void restoreFocus(const std::string& screenId, const std::string& widgetId) {
     }
 }
 
-static Fl_Color windowBackground() { return FL_BACKGROUND2_COLOR; }
-static Fl_Color dividerColor() { return FL_DARK2; }
+static Fl_Color windowBackground() { return fl_rgb_color(0xee, 0xee, 0xee); }
+static Fl_Color dividerColor() { return fl_rgb_color(0xcc, 0xcc, 0xcc); }
 
 struct BtnData { std::string screenId; std::string widgetId; std::optional<std::string> confirm; ButtonCb cb; };
 static void btnCb(Fl_Widget*, void* u) {

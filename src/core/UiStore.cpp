@@ -183,10 +183,12 @@ bool UiStore::apply(const JsonObjectOrdered& document, std::string& error) {
             else if (old) ns.scripts = old->scripts;
 
             if (old) ns.tabIndex = old->tabIndex;
-            putScreen(std::move(ns), old == nullptr);
+            const bool isNew = (old == nullptr);
+            putScreen(std::move(ns), isNew);
             if (reset) clearValues(screenId);
             syncDefaults(screenId);
-            mount = true;
+            // mount only on first creation; updates/appends must not remount.
+            mount = isNew;
             dirty_ = true;
             version_++;
         }

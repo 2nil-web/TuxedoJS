@@ -1,0 +1,116 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+
+msgid " - Copy"
+msgstr " - Copy"
+
+msgid "(none)"
+msgstr "(none)"
+
+msgid "Add"
+msgstr "Add"
+
+msgid "Browse..."
+msgstr "Browse..."
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "Cannot read script file"
+msgstr "Cannot read script file"
+
+msgid "Close"
+msgstr "Close"
+
+msgid "Color"
+msgstr "Color"
+
+msgid "Debug"
+msgstr "Debug"
+
+msgid "Debug console"
+msgstr "Debug console"
+
+msgid "Debug mode already active (F5 = reload)."
+msgstr "Debug mode already active (F5 = reload)."
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Delete this script?"
+msgstr "Delete this script?"
+
+msgid "Duplicate"
+msgstr "Duplicate"
+
+msgid "Edit"
+msgstr "Edit"
+
+msgid "Icon"
+msgstr "Icon"
+
+msgid "Import key"
+msgstr "Import key"
+
+msgid "JS command"
+msgstr "JS command"
+
+msgid "Key file"
+msgstr "Key file"
+
+msgid "Launch"
+msgstr "Launch"
+
+msgid "Missing script name"
+msgstr "Missing script name"
+
+msgid "Missing script path"
+msgstr "Missing script path"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "No key"
+msgstr "No key"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Permissions"
+msgstr "Permissions"
+
+msgid "Refresh"
+msgstr "Refresh"
+
+msgid "Run JS"
+msgstr "Run JS"
+
+msgid "Save"
+msgstr "Save"
+
+msgid "Script"
+msgstr "Script"
+
+msgid "Script file"
+msgstr "Script file"
+
+msgid "Script path"
+msgstr "Script path"
+
+msgid "Scripts"
+msgstr "Scripts"
+
+msgid "Startup function"
+msgstr "Startup function"
+
+msgid "System"
+msgstr "System"
+
+msgid "TuxedoJS - Help"
+msgstr "TuxedoJS - Help"
+
+msgid "TuxedoJS - Scripts"
+msgstr "TuxedoJS - Scripts"

@@ -1,0 +1,116 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: es\n"
+
+msgid " - Copy"
+msgstr " - Copia"
+
+msgid "(none)"
+msgstr "(ninguno)"
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Browse..."
+msgstr "Examinar..."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cannot read script file"
+msgstr "No se puede leer el archivo de script"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Color"
+msgstr "Color"
+
+msgid "Debug"
+msgstr "Depurar"
+
+msgid "Debug console"
+msgstr "Consola de depuración"
+
+msgid "Debug mode already active (F5 = reload)."
+msgstr "Modo depuración ya activo (F5 = recargar)."
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete this script?"
+msgstr "¿Eliminar este script?"
+
+msgid "Duplicate"
+msgstr "Duplicar"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Icon"
+msgstr "Icono"
+
+msgid "Import key"
+msgstr "Importar clave"
+
+msgid "JS command"
+msgstr "Comando JS"
+
+msgid "Key file"
+msgstr "Archivo de clave"
+
+msgid "Launch"
+msgstr "Iniciar"
+
+msgid "Missing script name"
+msgstr "Falta el nombre del script"
+
+msgid "Missing script path"
+msgstr "Falta la ruta del script"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "No key"
+msgstr "Sin clave"
+
+msgid "OK"
+msgstr "Aceptar"
+
+msgid "Permissions"
+msgstr "Permisos"
+
+msgid "Refresh"
+msgstr "Actualizar"
+
+msgid "Run JS"
+msgstr "Ejecutar JS"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Script"
+msgstr "Script"
+
+msgid "Script file"
+msgstr "Archivo de script"
+
+msgid "Script path"
+msgstr "Ruta del script"
+
+msgid "Scripts"
+msgstr "Scripts"
+
+msgid "Startup function"
+msgstr "Función de inicio"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "TuxedoJS - Help"
+msgstr "TuxedoJS - Ayuda"
+
+msgid "TuxedoJS - Scripts"
+msgstr "TuxedoJS - Scripts"
