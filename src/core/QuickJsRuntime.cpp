@@ -1345,9 +1345,7 @@ JSValue QuickJsApi::sshKeys(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     auto list = self->ssh.listKeys();
     uint32_t i = 0;
     for (auto& k : list) {
-        JSValue o = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, o, "id", JS_NewString(ctx, k.id.c_str()));
-        JS_SetPropertyUint32(ctx, arr, i++, o);
+        JS_SetPropertyUint32(ctx, arr, i++, JS_NewString(ctx, k.id.c_str()));
     }
     return arr;
 }
