@@ -7,13 +7,14 @@ function svgDataUri(svg) {
   return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
 }
 
-const logoSvg = svgDataUri(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="90">' +
-  '<rect x="2" y="2" rx="14" ry="14" width="216" height="86" fill="#f3f4f6" stroke="#111827" stroke-width="2"/>' +
-  '<circle cx="45" cy="45" r="20" fill="#2563eb"/>' +
-  '<text x="78" y="52" font-size="28" font-family="sans-serif" fill="#111827">TuxedoJS</text>' +
-  '</svg>'
-);
+//const logoSvg = svgDataUri(' \
+const logoSvg = ' \
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="90"> \
+<rect x="2" y="2" rx="14" ry="14" width="216" height="86" fill="#f3f4f6" stroke="#111827" stroke-width="2"/> \
+<circle cx="45" cy="45" r="20" fill="#2563eb"/> \
+<text x="78" y="52" font-size="28" font-family="sans-serif" fill="#111827">TuxedoJS</text> \
+</svg> \
+';
 
 tux.render({
   v: 1,

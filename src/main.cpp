@@ -1,4 +1,4 @@
-#include "core/UiStore.h"
+﻿#include "core/UiStore.h"
 #include "core/QuickJsRuntime.h"
 #include "core/Version.h"
 #include "data/ScriptStore.h"
@@ -105,7 +105,7 @@ public:
     std::string selectedIcon;
 
     ScriptDialog(ScriptStore& s, const ScriptRecord& r): store(s), rec(r) {
-        importedKeyFile = rec.keyFile; importedKeyLabel = rec.keyLabel; selectedIcon = rec.icon;
+        importedKeyFile = rec.keyFile; importedKeyLabel = rec.keyFile.empty() ? rec.keyLabel : rec.keyFile; selectedIcon = rec.icon;
     }
 
     void setSelectedIcon(const std::string& name) {
@@ -123,9 +123,25 @@ public:
         Fl_Native_File_Chooser fc; fc.title(_("Import key")); fc.type(Fl_Native_File_Chooser::BROWSE_FILE);
         if (fc.show() == 0 && fc.filename()) {
             try {
-                auto p = self->store.importKeyFile(fc.filename());
-                self->importedKeyFile = p.first; self->importedKeyLabel = p.second;
-                self->keyOut->value(self->importedKeyLabel.c_str());
+                auto chk = self->store.checkKeyImport(fc.filename());
+                std::string chosen = chk.suggestedName;
+                bool reuse = false;
+                if (chk.exists && chk.sameContent) {
+                    std::string msg = std::string("Une clé nommée \"") + chk.baseName + "\" existe déjà dans le keystore avec le même contenu.\n\nRéutiliser la clé déjà présente ?\n(Annuler pour revenir et importer une autre clé.)";
+                    int r = fl_choice("%s", _("Annuler"), _("Réutiliser"), nullptr, msg.c_str());
+                    if (r != 1) return; // cancel/back
+                    reuse = true;
+                    chosen = chk.baseName;
+                } else if (chk.exists && !chk.sameContent) {
+                    std::string msg = std::string("Une clé nommée \"") + chk.baseName + "\" existe déjà dans le keystore mais son contenu est différent.\n\nImporter sous le nom :\n" + chk.suggestedName + "\n\n(OK pour importer avec ce nom, Annuler pour revenir.)";
+                    const char* input = fl_input(msg.c_str(), chk.suggestedName.c_str());
+                    if (!input) return; // cancel
+                    chosen = input;
+                    reuse = false;
+                }
+                auto res = self->store.commitKeyImport(fc.filename(), chosen, reuse);
+                self->importedKeyFile = res.name; self->importedKeyLabel = res.label;
+                self->keyOut->value(self->importedKeyFile.c_str());
             } catch (const std::exception& e) { fl_alert("%s", e.what()); }
         }
     }
@@ -213,7 +229,7 @@ public:
         if (self->rec.name.empty()) { fl_alert("%s", _("Missing script name")); return; }
         if (self->rec.scriptPath.empty()) { fl_alert("%s", _("Missing script path")); return; }
         try {
-            // Importe/copie le script dans le magasin (idempotent si déjà dedans).
+            // Importe/copie le script dans le magasin (idempotent si dÃ©jÃ  dedans).
             self->rec.scriptPath = self->store.importScriptFile(self->rec.scriptPath);
         } catch (const std::exception& e) { fl_alert("%s", e.what()); return; }
         self->ok = true; self->win->hide();
@@ -303,11 +319,16 @@ struct RunWindow {
     Fl_Group* content = nullptr;
     Fl_Multiline_Output* logBox = nullptr;
     Fl_Input* jsInput = nullptr;
+    Fl_Box* splitBar = nullptr;
+    Fl_Button* runJsBtn = nullptr;
+    Fl_Button* reloadBtn = nullptr;
     std::unique_ptr<Fl_RGB_Image> windowIcon;
     long long renderedVersion = -1;
     int contentHeight = 0;
     int lastScrollW = 0;
     int lastScrollH = 0;
+    int debugPaneH = 240; // execution/debug split: debug pane height (includes separator)
+    int splitterH = 6;
     std::string scriptPath;
     ScriptRecord script;
     bool debug = false;
@@ -349,6 +370,7 @@ struct RunWindow {
             maxRight = std::max(maxRight, c->x() + c->w());
             maxBottom = std::max(maxBottom, c->y() + c->h());
         }
+        // Tight margin: only trigger scrollbars when content really overflows.
         const int pad = 8;
         const int needW = std::max(0, (maxRight - innerG->x()) + pad);
         const int needH = std::max(0, (maxBottom - innerG->y()) + pad);
@@ -396,8 +418,14 @@ struct RunWindow {
         scroll->redraw();
     }
 
+    struct PendingValue { std::string sid; std::string wid; std::string value; bool commit=false; };
+    struct PendingClick { std::string sid; std::string wid; };
+    std::vector<PendingValue> pendingValues;
+    std::vector<PendingClick> pendingClicks;
+
     void rebuildUi() {
-        if (!scroll || !content) return;
+        if (buildingLayout || !scroll || !content || !win) return;
+        buildingLayout = true;
         auto focus = ui::focusedWidgetId();
         if (Fl::focus()) Fl::focus(nullptr);
         const int scrollX = scroll->x();
@@ -405,7 +433,9 @@ struct RunWindow {
         const int scrollW = scroll->w();
         const int scrollH = scroll->h();
         Fl_Group::current(scroll);
+        ui::clearFocusMap();
         scroll->clear();
+        ui::beginRenderContexts();
         scroll->begin();
         // Start with viewport size; updateScrollbar() will grow/shrink inner as needed.
         auto* inner = new Fl_Group(scrollX, scrollY, std::max(100, scrollW - 4), std::max(100, scrollH));
@@ -413,19 +443,25 @@ struct RunWindow {
         int y = scrollY + 8;
         // Reserve vertical scrollbar width up front to avoid accidental horizontal overflow.
         int layoutW = std::max(100, scrollW - Fl::scrollbar_size() - 16);
+        bool anyScreen = false;
         for (const Screen& s : ui.snapshot()) {
+            anyScreen = true;
             y += ui::renderScreen(inner, s, scrollX + 8, y, layoutW,
-                [this](const std::string& sid, const std::string& wid){ ui.click(sid, wid); },
+                [this](const std::string& sid, const std::string& wid){ pendingClicks.push_back({sid, wid}); },
                 [this](const std::string& sid, const std::string& wid, const std::string& v, bool commit){
-                    ui.setValue(sid, wid, v, commit);
+                    pendingValues.push_back({sid, wid, v, commit});
                 },
                 ui.rawValues());
             y += 10;
         }
         inner->resizable(nullptr);
         inner->end();
-        contentHeight = std::max(0, y - scrollY + 8);
-        inner->size(std::max(100, scrollW - 4), std::max(scrollH, contentHeight));
+        // 8px bottom margin (matches top margin) so vertical scrollbar appears only when needed.
+        // Remove the trailing inter-screen gap when at least one screen was rendered.
+        if (anyScreen) y -= 10;
+        contentHeight = std::max(0, (y - scrollY) + 8);
+        const int innerW = std::max(1, scrollW - (Fl::scrollbar_size() /* reserve */ + 4));
+        inner->size(innerW, std::max(scrollH, contentHeight));
         scroll->resizable(nullptr);
         scroll->end();
         content = inner;
@@ -439,6 +475,7 @@ struct RunWindow {
         scroll->redraw();
         ui::restoreFocus(focus.first, focus.second);
         if (Fl_Widget* f = Fl::focus()) { if (scroll->contains(f)) scroll->scroll_to(scroll->xposition(), scroll->yposition()); }
+        buildingLayout = false;
     }
 
     bool loadScript() {
@@ -449,18 +486,56 @@ struct RunWindow {
         runtime.setPermissions(script.permissions);
         runtime.setStartupFunction(script.startupFunction);
         if (!runtime.evalFile(scriptPath, err)) { appendLog("error", err); return false; }
-        appendLog("info", std::string("Loaded: ") + scriptPath);
+        //appendLog("info", std::string("Loaded: ") + scriptPath);
         return true;
     }
 
     void saveWindowPos() {
         if (!win || script.id.empty()) return;
-        WindowPosition wp; wp.x = win->x(); wp.y = win->y(); wp.w = win->w(); wp.h = win->h(); wp.valid = true;
+        // Save the execution-pane size as the "normal" script window size.
+        int saveH = win->h();
+        if (debug) saveH = std::max(120, win->h() - debugTotalH());
+        WindowPosition wp; wp.x = win->x(); wp.y = win->y(); wp.w = win->w(); wp.h = saveH; wp.valid = true;
         g_settings.scriptWindows[script.id] = wp;
         g_store.saveSettings(g_settings);
     }
 
     bool buildingLayout = false;
+
+    int debugTotalH() const {
+        // Pane height reserved for debug UI (separator + console + JS input row).
+        // This is the single source of truth for debug pane sizing.
+        if (!debug) return 0;
+        int minRun = 80;
+        int maxDbg = std::max(140, (win ? win->h() : 0) - minRun);
+        return std::clamp(debugPaneH, 140, maxDbg);
+    }
+
+    void layoutChildren() {
+        if (!win || !scroll) return;
+        int W = win->w();
+        int H = win->h();
+        int dbgH = debugTotalH();
+        int runH = std::max(45, H - dbgH);
+        scroll->resize(0, 0, W, runH);
+        if (!debug) return;
+
+        int splitY = runH;
+        int logLabelH = 18;   // room for "Debug console" label above log box
+        int inputH = 30;
+        int pad = 10;
+        int inputLabelH = 24; // room for "Commande JS" label above input (avoids overlap with log)
+        int logY = splitY + splitterH + logLabelH;
+        int logH = std::max(40, H - logY - inputLabelH - inputH - pad);
+        int iy = logY + logH + inputLabelH;
+        if (splitBar) splitBar->resize(0, splitY, W, splitterH);
+        if (logBox) logBox->resize(10, logY, W - 20, logH);
+        int runW = fitButtonW(_("Run JS"));
+        int refreshW = fitButtonW(_("Refresh"));
+        if (jsInput) jsInput->resize(10, iy, std::max(60, W - 30 - runW - 10 - refreshW), inputH);
+        if (runJsBtn) runJsBtn->resize(W - 10 - refreshW - 10 - runW, iy, runW, inputH);
+        if (reloadBtn) reloadBtn->resize(W - 10 - refreshW, iy, refreshW, inputH);
+    }
 
     void buildLayout() {
         if (!win) return;
@@ -471,15 +546,14 @@ struct RunWindow {
         content = nullptr;
         logBox = nullptr;
         jsInput = nullptr;
+        splitBar = nullptr;
+        runJsBtn = nullptr;
+        reloadBtn = nullptr;
         win->begin();
         win->clear();
 
-        int debugH = 0;
-        int logH = 180;
-        int inputH = 30;
-        if (debug) debugH = 20 + logH + 10 + inputH + 10; // label+log+gap+input+bottom margin
-
-        int scrollH = std::max(45, H - debugH);
+        int dbgH = debugTotalH();
+        int scrollH = std::max(45, H - dbgH);
         scroll = new Fl_Scroll(0, 0, W, scrollH);
         scroll->begin();
         content = new Fl_Group(0, 0, std::max(100, W-20), scrollH);
@@ -491,21 +565,19 @@ struct RunWindow {
         scroll->color(g_bg);
         content->resizable(nullptr);
 
-        logBox = nullptr;
-        jsInput = nullptr;
         if (debug) {
-            int y = scrollH + 10;
-            logBox = new Fl_Multiline_Output(10, y, W-20, logH, _("Debug console"));
+            // Thin horizontal separator between execution area and debug console.
+            splitBar = new SplitBar(0, scrollH, W, splitterH, this);
+
+            logBox = new Fl_Multiline_Output(10, scrollH + splitterH + 18, W-20, 100, _("Debug console"));
             logBox->align(FL_ALIGN_TOP_LEFT);
             logBox->textfont(FL_COURIER);
             logBox->textsize(12);
-            int iy = y + logH + 10;
-            int runW = fitButtonW(_("Run JS"));
-            int refreshW = fitButtonW(_("Refresh"));
-            jsInput = new Fl_Input(10, iy, W - 30 - runW - 10 - refreshW, inputH, _("JS command"));
+
+            jsInput = new Fl_Input(10, H - 40, W - 160, 30, _("JS command"));
             jsInput->align(FL_ALIGN_TOP_LEFT);
-            auto* runJsBtn = new Fl_Button(W - 10 - refreshW - 10 - runW, iy, runW, inputH, _("Run JS"));
-            auto* reloadBtn = new Fl_Button(W - 10 - refreshW, iy, refreshW, inputH, _("Refresh"));
+            runJsBtn = new Fl_Button(W - 150, H - 40, 70, 30, _("Run JS"));
+            reloadBtn = new Fl_Button(W - 70, H - 40, 60, 30, _("Refresh"));
             runJsBtn->callback([](Fl_Widget*, void* v){
                 auto* self=(RunWindow*)v;
                 if(!self->jsInput) return;
@@ -518,12 +590,53 @@ struct RunWindow {
             reloadBtn->callback([](Fl_Widget*, void* v){ static_cast<RunWindow*>(v)->loadScript(); }, this);
         }
 
+        layoutChildren();
         win->resizable(scroll);
         win->end();
         win->callback(closeCb, this);
         renderedVersion = -1; // force rebuild
         buildingLayout = false;
     }
+
+    struct SplitBar : public Fl_Box {
+        RunWindow* self;
+        int dragStartY = 0;
+        int dragStartPaneH = 0;
+        SplitBar(int X,int Y,int W,int H, RunWindow* s):Fl_Box(X,Y,W,H),self(s) {
+            box(FL_FLAT_BOX);
+            color(fl_rgb_color(130,130,130));
+        }
+        int handle(int event) override {
+            switch (event) {
+                case FL_ENTER:
+                    fl_cursor(FL_CURSOR_NS);
+                    return 1;
+                case FL_LEAVE:
+                    fl_cursor(FL_CURSOR_DEFAULT);
+                    return 1;
+                case FL_PUSH:
+                    if (Fl::event_button() == FL_LEFT_MOUSE) {
+                        dragStartY = Fl::event_y_root();
+                        dragStartPaneH = self ? self->debugPaneH : 0;
+                        return 1;
+                    }
+                    break;
+                case FL_DRAG:
+                    if (self && (Fl::event_state() & FL_BUTTON1)) {
+                        int dy = Fl::event_y_root() - dragStartY;
+                        self->debugPaneH = dragStartPaneH - dy;
+                        self->applySplit();
+                        return 1;
+                    }
+                    break;
+                case FL_RELEASE:
+                    fl_cursor(FL_CURSOR_NS);
+                    return 1;
+                default: break;
+            }
+            return Fl_Box::handle(event);
+        }
+    };
 
     struct RunHostWindow : public Fl_Double_Window {
         RunWindow* self;
@@ -546,8 +659,25 @@ struct RunWindow {
     int lastLayoutW = -1;
     bool needsRelayout = false;
 
+    void applySplit() {
+        if (buildingLayout || !win || !scroll) return;
+        debugPaneH = debugTotalH();
+        layoutChildren();
+        updateScrollbar();
+        runtime.setViewport(scroll->w(), scroll->h());
+        if (win) win->redraw();
+    }
+
     void onResize() {
         if (buildingLayout || !win || !scroll || !content) return;
+        // Keep split layout in sync with window size.
+        if (debug) {
+            // Do not mutate debugPaneH here: window-manager size adjustments would
+            // permanently shrink the desired debug pane across toggles.
+            layoutChildren();
+        } else {
+            scroll->resize(0, 0, win->w(), win->h());
+        }
         // Don't rebuild the widget tree during FLTK resize (unsafe). Defer to tick().
         if (win->w() != lastLayoutW) {
             lastLayoutW = win->w();
@@ -563,6 +693,11 @@ struct RunWindow {
         int H = debug ? 760 : 640;
         auto itp = g_settings.scriptWindows.find(script.id);
         if (itp != g_settings.scriptWindows.end() && itp->second.valid) { W = itp->second.w; H = itp->second.h; }
+        if (debug) {
+            // Keep restored size as the execution-pane size when entering debug mode.
+            debugPaneH = std::clamp(debugPaneH, 120, 500);
+            H = H + debugPaneH;
+        }
 
         auto* rw = new RunHostWindow(W, H, script.displayName().c_str(), this);
         win.reset(rw);
@@ -583,6 +718,13 @@ struct RunWindow {
         runtime.onError = [this](const std::string& message) { appendLog("error", message); };
         ui.setRunner(&runtime);
         win->show();
+        if (itp != g_settings.scriptWindows.end() && itp->second.valid) {
+            // Re-apply after show: some platforms/FLTK may override pre-show geometry.
+            int restoreH = itp->second.h;
+            if (debug) restoreH = itp->second.h + debugTotalH();
+            win->resize(itp->second.x, itp->second.y, itp->second.w, restoreH);
+            if (debug) { layoutChildren(); updateScrollbar(); runtime.setViewport(scroll->w(), scroll->h()); }
+        }
         if (windowIcon) win->icon((const Fl_RGB_Image*)windowIcon.get());
         win->copy_label(script.displayName().c_str());
         runtime.setViewport(scroll->w(), scroll->h());
@@ -591,9 +733,24 @@ struct RunWindow {
 
     void setDebug(bool on) {
         if (debug == on) return;
-        debug = on;
-        if (!win) return;
-        // Preserve position/size; rebuild layout.
+        if (!win) { debug = on; return; }
+        const int W = win->w();
+        const int H = win->h();
+        if (on) {
+            // Keep execution pane height stable: grow window downward by debug pane.
+            const int runH = (scroll ? scroll->h() : H);
+            debug = true;
+            debugPaneH = std::clamp(debugPaneH, 160, 500);
+            win->size(W, runH + debugPaneH);
+            // Window managers may constrain the final size; use the actual result so
+            // layout never steals pixels from the execution pane.
+            debugPaneH = std::clamp(win->h() - runH, 140, 800);
+        } else {
+            // Back to normal: keep execution pane height, drop debug pane.
+            const int runH = (scroll ? scroll->h() : std::max(45, H - debugTotalH()));
+            debug = false;
+            win->size(W, std::max(120, runH));
+        }
         buildLayout();
         win->redraw();
         runtime.setViewport(scroll->w(), scroll->h());
@@ -603,6 +760,15 @@ struct RunWindow {
 
     bool shown() const { return win && win->shown(); }
     void tick() {
+        // Drain UI callbacks first; handlers may mutate state and request rebuild.
+        if (!pendingValues.empty() || !pendingClicks.empty()) {
+            auto values = std::move(pendingValues);
+            auto clicks = std::move(pendingClicks);
+            pendingValues.clear();
+            pendingClicks.clear();
+            for (auto& e : values) ui.setValue(e.sid, e.wid, e.value, e.commit);
+            for (auto& c : clicks) ui.click(c.sid, c.wid);
+        }
         runtime.pump();
         if (runtime.exitRequested()) { saveWindowPos(); if (win) win->hide(); return; }
         const long long v = ui.version();
@@ -767,7 +933,7 @@ public:
     void show() {
         const int gap = 8;
         const int bh = 30;
-        // Boutons de taille fixe, adaptés au plus grand texte.
+        // Boutons de taille fixe, adaptÃ©s au plus grand texte.
         int bw = 0;
         for (const char* lbl : {_("Launch"), _("Debug"), _("Add"), _("Edit"), _("Duplicate"), _("Delete"), _("Close")}) {
             bw = std::max(bw, fitButtonW(lbl));
@@ -924,7 +1090,9 @@ static std::string resolveScriptPath(const std::string& scriptArg, ScriptRecord&
         out = ScriptRecord{};
         out.name = p.stem().string();
         out.scriptPath = absPath;
-        out.id = "path:" + absPath; // stable id for window position persistence
+        std::error_code ec;
+        fs::path canon = fs::weakly_canonical(p, ec);
+        out.id = "path:" + (ec ? absPath : canon.string()); // stable id for window position persistence
         return out.scriptPath;
     }
 
@@ -1003,7 +1171,11 @@ int main(int argc, char** argv) {
         if (!req.startup.empty()) rec.startupFunction = req.startup;
         if (!inStore) { rec.permissions.clear(); }
         // Ensure stable id for window-position persistence (path launches).
-        if (rec.id.empty()) rec.id = "path:" + fs::weakly_canonical(fs::path(rec.scriptPath)).string();
+        if (rec.id.empty()) {
+            std::error_code ec;
+            fs::path canon = fs::weakly_canonical(fs::path(rec.scriptPath), ec);
+            rec.id = "path:" + (ec ? fs::absolute(fs::path(rec.scriptPath)).string() : canon.string());
+        }
         // for a standalone run, keep a StoreWindow-like container for F5/F12
         StoreWindow storeWin;
         g_storeWin = &storeWin;
@@ -1032,3 +1204,36 @@ int main(int argc, char** argv) {
     g_storeWin = nullptr;
     return 0;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

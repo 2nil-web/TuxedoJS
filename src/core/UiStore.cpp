@@ -386,6 +386,23 @@ void UiStore::interpolateWidget(const WidgetPtr& w, const JsonObjectOrdered& sta
     }
 }
 
+static void filterContainerChildren(ContainerW& c, const std::string& breakpoint) {
+    std::stable_sort(c.children.begin(), c.children.end(), [&](const WidgetPtr& a, const WidgetPtr& b) {
+        return WidgetParser::orderAt(*a, breakpoint, 0) < WidgetParser::orderAt(*b, breakpoint, 0);
+    });
+    std::vector<WidgetPtr> children;
+    children.reserve(c.children.size());
+    for (auto& child : c.children) {
+        if (!WidgetParser::visibleAt(*child, breakpoint)) continue;
+        WidgetPtr copy(child->clone());
+        if (auto nested = std::dynamic_pointer_cast<ContainerW>(copy)) {
+            filterContainerChildren(*nested, breakpoint);
+        }
+        children.push_back(std::move(copy));
+    }
+    c.children = std::move(children);
+}
+
 Screen UiStore::renderScreen(const Screen& s, const JsonObjectOrdered& state,
                              const JsonValue& values, const std::string& breakpoint) {
     JsonObjectOrdered emptyEvent;
@@ -400,20 +417,11 @@ Screen UiStore::renderScreen(const Screen& s, const JsonObjectOrdered& state,
     for (auto& w : sorted) {
         if (!WidgetParser::visibleAt(*w, breakpoint)) continue;
         WidgetPtr copy(w->clone());
-        interpolateWidget(copy, state, valuesObj, emptyEvent);
         if (auto c = std::dynamic_pointer_cast<ContainerW>(copy)) {
-            std::stable_sort(c->children.begin(), c->children.end(), [&](const WidgetPtr& a, const WidgetPtr& b) {
-                return WidgetParser::orderAt(*a, breakpoint, 0) < WidgetParser::orderAt(*b, breakpoint, 0);
-            });
-            std::vector<WidgetPtr> children;
-            for (auto& child : c->children) {
-                if (!WidgetParser::visibleAt(*child, breakpoint)) continue;
-                interpolateWidget(child, state, valuesObj, emptyEvent);
-                children.push_back(child);
-            }
-            c->children = children;
+            filterContainerChildren(*c, breakpoint);
         }
-        out.widgets.push_back(copy);
+        interpolateWidget(copy, state, valuesObj, emptyEvent);
+        out.widgets.push_back(std::move(copy));
     }
     if (s.title) out.title = Interpolation::substitute(*s.title, state, valuesObj, emptyEvent);
     return out;
@@ -527,7 +535,6 @@ JsonValue* UiStore::findWidgetDocument(JsonValue& root, const std::string& id) {
 
 bool UiStore::setWidget(const std::string& screenId, const std::string& widgetId,
                         const JsonObjectOrdered& patch, std::string& error) {
-    JsonObjectOrdered doc;
     bool found = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -539,26 +546,61 @@ bool UiStore::setWidget(const std::string& screenId, const std::string& widgetId
         for (auto& d : s->widgetDocs) {
             if (JsonValue* target = findWidgetDocument(d, widgetId)) {
                 auto* targetObject = const_cast<JsonObjectOrdered*>(target->asObject());
+                if (!targetObject) break;
                 for (const auto& kv : patch.items) targetObject->set(kv.first, kv.second);
-                doc = *target->asObject();
                 found = true;
                 break;
             }
         }
+
+        if (found) {
+            // Widget found (possibly nested): re-apply full docs to avoid
+            // mergeDocs treating a nested widget as a new top-level widget.
+            JsonArray all;
+            all.reserve(s->widgetDocs.size());
+            for (const auto& doc : s->widgetDocs) all.push_back(doc);
+            JsonObjectOrdered wrapper;
+            wrapper.set("mode", JsonValue("replace"));
+            wrapper.set("widgets", JsonValue(all));
+            const std::string mode = "replace";
+            // update() takes the lock; release first.
+            // (We copied docs, so unlock before calling.)
+            // Can't unlock std::lock_guard manually; restructure below.
+            // Fall through by storing result in local state.
+            // NOTE: handled after scope.
+        } else {
+            // Not found: append as top-level widget via normal merge.
+            JsonObjectOrdered doc = patch;
+            doc.set("id", JsonValue(widgetId));
+            JsonArray one;
+            one.push_back(JsonValue(doc));
+            JsonObjectOrdered wrapper;
+            wrapper.set("mode", JsonValue("update"));
+            wrapper.set("widgets", JsonValue(one));
+            const std::string mode = "update";
+            return update(screenId, wrapper, error, &mode);
+        }
     }
-    if (!found) {
-        doc = patch;
-        doc.set("id", JsonValue(widgetId));
+
+    // Found path: rebuild from mutated docs (lock released).
+    JsonArray all;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        Screen* s = findMut(screenId);
+        if (!s) { error = "unknown screen: " + screenId; return false; }
+        all.reserve(s->widgetDocs.size());
+        for (const auto& doc : s->widgetDocs) all.push_back(doc);
     }
-    JsonArray one;
-    one.push_back(JsonValue(doc));
     JsonObjectOrdered wrapper;
-    wrapper.set("mode", JsonValue("update"));
-    wrapper.set("widgets", JsonValue(one));
-    const std::string mode = "update";
+    wrapper.set("mode", JsonValue("replace"));
+    wrapper.set("widgets", JsonValue(all));
+    const std::string mode = "replace";
     return update(screenId, wrapper, error, &mode);
 }
 
 } // namespace sm
+
+
+
 
 

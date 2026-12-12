@@ -13,6 +13,7 @@
 #include <FL/Fl_Group.H>
 #include <FL/fl_draw.H>
 #include <FL/fl_ask.H>
+#include <cmath>
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -21,9 +22,30 @@
 
 namespace ui {
 
+struct CtxOwner {
+    struct D { void* ptr=nullptr; void (*fn)(void*)=nullptr; };
+    std::vector<D> deleters;
+    template<typename T> T* add(T* p){ deleters.push_back({(void*)p, [](void* x){ delete static_cast<T*>(x); }}); return p; }
+    ~CtxOwner() { for (auto& d : deleters) if (d.fn && d.ptr) d.fn(d.ptr); }
+};
+static std::unique_ptr<CtxOwner> g_ctxOwner;
+static CtxOwner& ctxOwner() {
+    if (!g_ctxOwner) g_ctxOwner = std::make_unique<CtxOwner>();
+    return *g_ctxOwner;
+}
+
 static std::map<Fl_Widget*, std::pair<std::string,std::string>> g_focusMap;
 
-void clearFocusMap() { g_focusMap.clear(); }
+void clearFocusMap() {
+    // Drop focus refs; widget objects may be deleted by caller after this.
+    g_focusMap.clear();
+}
+
+void beginRenderContexts() {
+    // Replace callback contexts for the new widget tree. Call after old widgets
+    // have been removed from FLTK parents.
+    g_ctxOwner = std::make_unique<CtxOwner>();
+}
 
 std::pair<std::string,std::string> focusedWidgetId() {
     Fl_Widget* f = Fl::focus();
@@ -133,8 +155,17 @@ static int flowWidth(const sm::WidgetPtr& w, int available) {
     if (auto image = std::dynamic_pointer_cast<sm::ImageW>(w))
         return std::min(available, std::max(minWidth, image->width > 0 ? image->width + 16 : 160));
     if (std::dynamic_pointer_cast<sm::CheckboxW>(w)) return std::min(available, 260);
-    if (std::dynamic_pointer_cast<sm::InputW>(w) ||
-        std::dynamic_pointer_cast<sm::SelectW>(w) ||
+    if (auto in = std::dynamic_pointer_cast<sm::InputW>(w)) {
+        int iw = 320;
+        if (!in->width.empty()) {
+            std::string s = in->width; while(!s.empty() && (s.back()==' '||s.back()=='\t')) s.pop_back();
+            if (!s.empty() && s.back() == '%') { try { double p = std::stod(s.substr(0,s.size()-1)); iw = (int)std::lround(std::max(0.0, p) / 100.0 * std::max(0, available - 16)); } catch(...){} }
+            else if (s.size()>2 && s.substr(s.size()-2)=="ch") { try { double n = std::stod(s.substr(0,s.size()-2)); int ch = (int)std::lround(fl_width("0") * n); iw = ch + 28; } catch(...){} }
+            else { std::string n=s; if(n.size()>2 && n.substr(n.size()-2)=="px") n=n.substr(0,n.size()-2); try { iw = (int)std::lround(std::stod(n)) + 16; } catch(...){} }
+        }
+        return std::min(available, std::max(minWidth, iw));
+    }
+    if (std::dynamic_pointer_cast<sm::SelectW>(w) ||
         std::dynamic_pointer_cast<sm::ProgressW>(w)) return std::min(available, 320);
     if (auto c = std::dynamic_pointer_cast<sm::ContainerW>(w))
         return (c->type == "column" || c->type == "stack") ? available : std::min(available, 420);
@@ -150,7 +181,7 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
         btn->copy_label(bw->label.c_str());
         if (bw->style == "danger") btn->color(fl_rgb_color(200,60,60));
         else if (bw->style == "secondary") btn->color(fl_rgb_color(220,220,230));
-        btn->callback(btnCb, new BtnData{ctx.screen.id, bw->id, bw->confirm, ctx.onButton});
+        btn->callback(btnCb, ctxOwner().add(new BtnData{ctx.screen.id, bw->id, bw->confirm, ctx.onButton}));
         if (bw->icon) if (Fl_Image* img = decodeIcon(*bw->icon, 18)) { btn->image(img); btn->align(FL_ALIGN_IMAGE_NEXT_TO_TEXT); }
         return 36;
     }
@@ -206,14 +237,22 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
             auto* lb=new Fl_Box(ctx.x+pad, y, innerW, 20);
             lb->copy_label(iw->label.c_str()); lb->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); y+=22;
         }
+        int fieldW = innerW;
+        if (!iw->width.empty()) {
+            std::string s = iw->width; while(!s.empty() && (s.back()==' '||s.back()=='\t')) s.pop_back();
+            if (!s.empty() && s.back() == '%') { try { double p = std::stod(s.substr(0,s.size()-1)); fieldW = (int)std::lround(std::max(0.0, p) / 100.0 * innerW); } catch(...){} }
+            else if (s.size()>2 && s.substr(s.size()-2)=="ch") { try { double n = std::stod(s.substr(0,s.size()-2)); fieldW = (int)std::lround(fl_width("0") * n) + 12; } catch(...){} }
+            else { std::string n=s; if(n.size()>2 && n.substr(n.size()-2)=="px") n=n.substr(0,n.size()-2); try { fieldW = (int)std::lround(std::stod(n)); } catch(...){} }
+            fieldW = std::max(40, std::min(innerW, fieldW));
+        }
         bool secret = iw->secret || iw->kind == "password";
-        Fl_Input* in = secret ? (Fl_Input*)new Fl_Secret_Input(ctx.x+pad, y, innerW, 28)
-                              : new Fl_Input(ctx.x+pad, y, innerW, 28);
+        Fl_Input* in = secret ? (Fl_Input*)new Fl_Secret_Input(ctx.x+pad, y, fieldW, 28)
+                              : new Fl_Input(ctx.x+pad, y, fieldW, 28);
         std::string k = valueKey(ctx.screen, iw->id);
         auto it = ctx.values.find(k); in->value(it!=ctx.values.end()?it->second.c_str():iw->defaultValue.c_str());
         g_focusMap[in] = {ctx.screen.id, iw->id};
         struct ICtx { ValueCb cb; std::string sid; std::string id; Fl_Input* in; };
-        auto* ic = new ICtx{ctx.onValue, ctx.screen.id, iw->id, in};
+        auto* ic = ctxOwner().add(new ICtx{ctx.onValue, ctx.screen.id, iw->id, in});
         in->callback([](Fl_Widget*,void*u){ auto*c=(ICtx*)u; if(!c) return; auto cb=c->cb; auto sid=c->sid; auto id=c->id; std::string val = c->in->value();
             if (cb) cb(sid, id, val, false); }, ic);
         in->when(FL_WHEN_CHANGED);
@@ -232,7 +271,7 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
         if (!sw->options.empty()) ch->value(sel);
         g_focusMap[ch] = {ctx.screen.id, sw->id};
         struct SCtx { ValueCb cb; std::string sid; std::string id; Fl_Choice* ch; std::shared_ptr<sm::SelectW> sw; };
-        auto* sc = new SCtx{ctx.onValue, ctx.screen.id, sw->id, ch, sw};
+        auto* sc = ctxOwner().add(new SCtx{ctx.onValue, ctx.screen.id, sw->id, ch, sw});
         ch->callback([](Fl_Widget*,void*u){ auto*c=(SCtx*)u; if(!c) return; int i=c->ch->value();
             auto cb=c->cb; auto sid=c->sid; auto id=c->id; auto swp=c->sw;
             if (cb && i>=0 && i<(int)swp->options.size()) cb(sid, id, swp->options[i].value, true); }, sc);
@@ -246,7 +285,7 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
         cbw->value(val ? 1 : 0);
         g_focusMap[cbw] = {ctx.screen.id, cw->id};
         struct CCtx { ValueCb cb; std::string sid; std::string id; Fl_Check_Button* cbw; };
-        auto* cc = new CCtx{ctx.onValue, ctx.screen.id, cw->id, cbw};
+        auto* cc = ctxOwner().add(new CCtx{ctx.onValue, ctx.screen.id, cw->id, cbw});
         cbw->callback([](Fl_Widget*,void*u){ auto*c=(CCtx*)u; if(!c) return; auto cb=c->cb; auto sid=c->sid; auto id=c->id; int v=c->cbw->value();
             if (cb) cb(sid, id, v?"true":"false", true); }, cc);
         return 30;
@@ -381,6 +420,8 @@ int renderScreen(Fl_Group*, const sm::Screen& screen, int x, int y, int W,
 }
 
 } // namespace ui
+
+
 
 
 

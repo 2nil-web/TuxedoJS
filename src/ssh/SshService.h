@@ -44,21 +44,25 @@ struct SshEvent {
 };
 
 // Représentation exposable au JS (jamais de secret).
-struct SshProfileInfo {
-    std::string id;
-    std::string name;
+struct SshConnectionInfo {
     std::string host;
     int port = 22;
     std::string user;
-    std::string auth;      // "key" | "password"
-    bool hasSecret = false;
+    std::string auth;      // "key" | "password" | "none"
+    bool hasSecret = false; // mot de passe/passphrase fourni côté appelant (non exposé)
+    std::string keyId;     // id de clé (si auth key), jamais le contenu
+};
+
+struct SshKeyInfo {
+    std::string id;
+    std::string label;
 };
 
 class SshService;
 
 class SshConnection : public std::enable_shared_from_this<SshConnection> {
 public:
-    SshConnection(SshService& svc, std::string connId, SshProfileRecord profile, std::string keyPem,
+    SshConnection(SshService& svc, std::string connId, SshConnectionInfo info, std::string keyPem,
                   std::string password, std::string knownHostPolicy);
     ~SshConnection();
 
@@ -71,7 +75,7 @@ public:
     void requestClose();
 
     const std::string& id() const { return connId_; }
-    const SshProfileRecord& profile() const { return profile_; }
+    const SshConnectionInfo& info() const { return info_; }
     bool connected() const { return connected_.load(); }
 
 private:
@@ -113,10 +117,10 @@ private:
 
     SshService& svc_;
     std::string connId_;
-    SshProfileRecord profile_;
+    SshConnectionInfo info_;
     std::string keyPem_;      // gardé en mémoire côté C++, jamais exposé au JS
-    std::string password_;    // ad hoc uniquement
-    std::string knownHostPolicy_;
+    std::string password_;    // mot de passe/passphrase éventuel
+    std::string knownHostPolicy_; // "strict" | "tofu" | "ignore"
 
     std::atomic<bool> connected_{false};
     std::atomic<bool> stop_{false};
@@ -146,17 +150,16 @@ public:
     TuxSshStore& store() { return store_; }
     const TuxSshStore& store() const { return store_; }
 
-    std::vector<SshProfileInfo> listProfiles() const;
-    std::optional<SshProfileInfo> profileInfo(const std::string& id) const;
+    std::vector<SshKeyInfo> listKeys() const;
 
-    // Crée une connexion (thread). Retourne connId. L'événement Connected/ConnectError
-    // arrivera dans poll() avec reqId.
-    std::string connectProfile(const std::string& profileId, int reqId, std::string& errorName, std::string& errorMsg,
-                               const std::string& knownHostPolicy);
-    std::string connectAdHoc(const std::string& host, int port, const std::string& user,
-                             const std::string& password, int reqId,
-                             std::string& errorName, std::string& errorMsg,
-                             const std::string& knownHostPolicy);
+    // Connexion SSH ad hoc (style client ssh).
+    // - host/user requis
+    // - auth: clé (keyId -> PEM lu dans le store local) et/ou password
+    // - knownHostPolicy: "strict" | "tofu" (défaut) | "ignore" (comme StrictHostKeyChecking=no)
+    std::string connect(const std::string& host, int port, const std::string& user,
+                        const std::string& password, const std::string& keyId,
+                        int reqId, std::string& errorName, std::string& errorMsg,
+                        const std::string& knownHostPolicy);
 
     std::shared_ptr<SshConnection> get(const std::string& connId);
     void remove(const std::string& connId);

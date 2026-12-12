@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Icons.h"
 #include "core/Json.h"
 #include <algorithm>
@@ -107,6 +107,7 @@ struct InputW : Widget {
     std::string label,placeholder,defaultValue;
     std::string kind="text"; // text, password, number, email, search
     bool secret=false,numeric=false;
+    std::string width; // largeur visuelle: nombre/"260px", "50%", "12ch" (vide = auto)
     InputW(){type="input";} SM_CLONE(InputW)
 };
 struct Option { std::string label,value; };
@@ -201,3 +202,4 @@ struct Responses {
 };
 
 } // namespace sm
+

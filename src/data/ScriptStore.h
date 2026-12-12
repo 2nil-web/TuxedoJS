@@ -48,6 +48,21 @@ public:
     TuxJsSettings loadSettings();
     void saveSettings(const TuxJsSettings& s);
 
+    struct KeyImportCheck {
+        std::string baseName;     // nom de fichier original (basename)
+        std::string suggestedName; // nom proposé (peut être suffixé)
+        bool exists = false;      // un fichier du même nom existe déjà
+        bool sameContent = false; // même contenu que l'existant
+    };
+    struct KeyImportResult {
+        std::string name;  // nom du fichier dans le keystore (= keyId)
+        std::string label; // libellé d'affichage
+        bool reused = false;
+    };
+
+    KeyImportCheck checkKeyImport(const std::string& path);
+    KeyImportResult commitKeyImport(const std::string& path, const std::string& chosenName, bool reuseExisting);
+    // Compat: importe en gardant le nom original; en cas de conflit contenu différent, suffixe automatique.
     std::pair<std::string,std::string> importKeyFile(const std::string& path);
     void deleteKey(const std::string& name);
     std::string duplicateKey(const std::string& name);
@@ -78,3 +93,4 @@ private:
 };
 
 } // namespace sm
+

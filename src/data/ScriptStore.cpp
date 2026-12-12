@@ -166,31 +166,115 @@ void ScriptStore::saveSettings(const TuxJsSettings& s) {
     writeFile(settingsPath(), Json::write(o));
 }
 
-std::pair<std::string,std::string> ScriptStore::importKeyFile(const std::string& path) {
+static std::string sanitizeKeyName(const std::string& in) {
+    std::string base = std::filesystem::path(in).filename().string();
+    std::string out;
+    out.reserve(base.size());
+    for (unsigned char c : base) {
+        if (std::isalnum(c) || c == '.' || c == '_' || c == '-') out.push_back((char)c);
+        else if (c == ' ') out.push_back('_');
+        else out.push_back('_');
+    }
+    while (!out.empty() && out.front() == '.') out.erase(out.begin());
+    while (!out.empty() && out.back() == '.') out.pop_back();
+    if (out.size() > 80) out.resize(80);
+    if (out == "." || out == "..") out.clear();
+    return out;
+}
+
+static std::string uniqueKeyName(const std::string& keysDir, const std::string& name) {
+    namespace fs = std::filesystem;
+    fs::path p(name);
+    std::string ext = p.extension().string();
+    std::string stem = p.stem().string();
+    if (stem.empty()) stem = "key";
+    for (int i = 2; i < 10000; ++i) {
+        std::string cand = stem + "_" + std::to_string(i) + ext;
+        std::error_code ec;
+        if (!fs::exists(fs::path(keysDir) / cand, ec)) return cand;
+    }
+    return stem + "_" + ScriptStore::makeId().substr(0, 6) + ext;
+}
+
+ScriptStore::KeyImportCheck ScriptStore::checkKeyImport(const std::string& path) {
+    namespace fs = std::filesystem;
     std::string data = readFile(path);
     if (data.empty()) throw std::runtime_error("Cannot read key file");
     if (data.size() > 65536) throw std::runtime_error("Key file too big");
     if (data.find("PRIVATE KEY") == std::string::npos) throw std::runtime_error("Not a private key");
-    std::string name = genId();
-    writeFile((fs::path(keysDir()) / name).string(), data);
-    std::string label = fs::path(path).filename().string();
-    if (label.empty()) label = "key";
-    return {name, label};
+    KeyImportCheck r;
+    r.baseName = sanitizeKeyName(fs::path(path).filename().string());
+    if (r.baseName.empty()) r.baseName = "key";
+    std::error_code ec;
+    const fs::path dest = fs::path(keysDir()) / r.baseName;
+    r.exists = fs::exists(dest, ec) && !ec;
+    if (r.exists) {
+        const std::string existing = readFile(dest.string());
+        r.sameContent = (!existing.empty() && existing == data);
+        r.suggestedName = r.sameContent ? r.baseName : uniqueKeyName(keysDir(), r.baseName);
+    } else {
+        r.sameContent = false;
+        r.suggestedName = r.baseName;
+    }
+    return r;
+}
+
+ScriptStore::KeyImportResult ScriptStore::commitKeyImport(const std::string& path, const std::string& chosenName, bool reuseExisting) {
+    namespace fs = std::filesystem;
+    std::string data = readFile(path);
+    if (data.empty()) throw std::runtime_error("Cannot read key file");
+    if (data.size() > 65536) throw std::runtime_error("Key file too big");
+    if (data.find("PRIVATE KEY") == std::string::npos) throw std::runtime_error("Not a private key");
+
+    std::string name = sanitizeKeyName(chosenName);
+    if (name.empty()) name = sanitizeKeyName(fs::path(path).filename().string());
+    if (name.empty()) name = "key";
+    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos || name.find("..") != std::string::npos)
+        throw std::runtime_error("Invalid key name");
+
+    const fs::path dest = fs::path(keysDir()) / name;
+    std::error_code ec;
+    const bool exists = fs::exists(dest, ec) && !ec;
+    if (exists) {
+        const std::string existing = readFile(dest.string());
+        const bool same = (!existing.empty() && existing == data);
+        if (same) {
+            // Reuse the key already present (user confirmed in UI).
+            return {name, name, true};
+        }
+        if (reuseExisting) {
+            throw std::runtime_error("A different key with this name already exists");
+        }
+        throw std::runtime_error("A different key with this name already exists");
+    }
+
+    std::error_code ec2;
+    fs::create_directories(fs::path(keysDir()), ec2);
+    if (!writeFile(dest.string(), data)) throw std::runtime_error("Cannot write key file");
+    return {name, name, false};
+}
+
+std::pair<std::string,std::string> ScriptStore::importKeyFile(const std::string& path) {
+    auto chk = checkKeyImport(path);
+    // Compat without UI: reuse if identical, else auto-suffix.
+    if (chk.exists && chk.sameContent) {
+        auto r = commitKeyImport(path, chk.baseName, true);
+        return {r.name, r.label};
+    }
+    auto r = commitKeyImport(path, chk.suggestedName, false);
+    return {r.name, r.label};
 }
 void ScriptStore::deleteKey(const std::string& name) {
-    if (name.find('/')!=std::string::npos || name.find('\\')!=std::string::npos) return;
+    if (name.find('/')!=std::string::npos || name.find('\\')!=std::string::npos || name.find("..")!=std::string::npos) return;
     std::error_code ec; fs::remove((fs::path(keysDir()) / name).string(), ec);
 }
 std::string ScriptStore::duplicateKey(const std::string& name) {
-    if (name.find('/')!=std::string::npos || name.find('\\')!=std::string::npos) return {};
-    fs::path src = fs::path(keysDir()) / name;
-    if (!fs::exists(src)) return {};
-    std::string copy = genId();
-    std::error_code ec; fs::copy_file(src, fs::path(keysDir()) / copy, ec);
-    if (ec) return {};
-    return copy;
+    // Keys are reusable: keep the same key (no copy).
+    if (name.find('/')!=std::string::npos || name.find('\\')!=std::string::npos || name.find("..")!=std::string::npos) return {};
+    std::error_code ec;
+    if (fs::exists(fs::path(keysDir()) / name, ec) && !ec) return name;
+    return {};
 }
-
 static bool isInsideDir(const fs::path& p, const fs::path& dir) {
     std::error_code ec;
     auto ap = fs::weakly_canonical(p, ec); if (ec) { ec.clear(); ap = fs::absolute(p, ec); }
@@ -275,3 +359,4 @@ std::string ScriptStore::importIconFile(const std::string& path) {
 }
 
 } // namespace sm
+

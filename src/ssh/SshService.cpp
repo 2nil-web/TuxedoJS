@@ -116,9 +116,9 @@ void initLibSsh2Once() {
 // SshConnection
 // ---------------------------------------------------------------------------
 
-SshConnection::SshConnection(SshService& svc, std::string connId, SshProfileRecord profile, std::string keyPem,
+SshConnection::SshConnection(SshService& svc, std::string connId, SshConnectionInfo info, std::string keyPem,
                              std::string password, std::string knownHostPolicy)
-    : svc_(svc), connId_(std::move(connId)), profile_(std::move(profile)), keyPem_(std::move(keyPem)),
+    : svc_(svc), connId_(std::move(connId)), info_(std::move(info)), keyPem_(std::move(keyPem)),
       password_(std::move(password)), knownHostPolicy_(std::move(knownHostPolicy)) {}
 
 SshConnection::~SshConnection() {
@@ -145,7 +145,7 @@ void SshConnection::start(int reqId) {
 void SshConnection::push(SshEvent ev) { svc_.push(std::move(ev)); }
 
 std::string SshConnection::hostPort() const {
-    return profile_.host + ":" + std::to_string(profile_.port);
+    return info_.host + ":" + std::to_string(info_.port);
 }
 
 std::string SshConnection::fingerprintFor(LIBSSH2_SESSION* session) {
@@ -174,7 +174,7 @@ std::string SshConnection::verifyHostKey() {
 bool SshConnection::doConnect(int reqId) {
     initLibSsh2Once();
     std::string err;
-    SocketT s = connectTcp(profile_.host, profile_.port, err);
+    SocketT s = connectTcp(info_.host, info_.port, err);
     if (s == kInvalidSocket) {
         SshEvent ev; ev.kind = SshEvent::Kind::ConnectError; ev.reqId = reqId; ev.connId = connId_;
         ev.name = "NetworkError"; ev.message = err;
@@ -217,15 +217,26 @@ bool SshConnection::doConnect(int reqId) {
     }
 
     bool authed = false;
-    if (profile_.useKey && !keyPem_.empty()) {
+    if (!keyPem_.empty()) {
         const char* pass = password_.empty() ? nullptr : password_.c_str();
-        int rc = libssh2_userauth_publickey_frommemory(session_, profile_.user.c_str(), profile_.user.size(),
+        int rc = libssh2_userauth_publickey_frommemory(session_, info_.user.c_str(), info_.user.size(),
                                                        nullptr, 0, keyPem_.c_str(), keyPem_.size(), pass);
         authed = (rc == 0);
+        if (!authed && password_.empty()) {
+            // no password fallback possible when key auth fails and no password was supplied
+        }
     }
     if (!authed && !password_.empty()) {
-        int rc = libssh2_userauth_password(session_, profile_.user.c_str(), password_.c_str());
+        int rc = libssh2_userauth_password(session_, info_.user.c_str(), password_.c_str());
         authed = (rc == 0);
+    }
+    // As a last resort, try agent-less "none" only if nothing was provided? No - better fail clearly.
+    if (!authed && keyPem_.empty() && password_.empty()) {
+        cleanup();
+        SshEvent ev; ev.kind = SshEvent::Kind::ConnectError; ev.reqId = reqId; ev.connId = connId_;
+        ev.name = "AuthError"; ev.message = "No SSH credential provided (keyId/password)";
+        push(std::move(ev));
+        return false;
     }
 
     if (!authed) {
@@ -538,26 +549,15 @@ std::string SshService::nextConnId() {
     return "conn_" + std::to_string(nextConn_++);
 }
 
-std::vector<SshProfileInfo> SshService::listProfiles() const {
-    std::vector<SshProfileInfo> out;
-    for (auto& p : store_.loadProfiles()) {
-        SshProfileInfo i;
-        i.id = p.id; i.name = p.displayName(); i.host = p.host; i.port = p.port; i.user = p.user;
-        i.auth = p.useKey ? "key" : "password";
-        i.hasSecret = p.useKey ? !p.keyFile.empty() : false; // password not stored in profile
+std::vector<SshKeyInfo> SshService::listKeys() const {
+    std::vector<SshKeyInfo> out;
+    for (auto& k : store_.listKeys()) {
+        SshKeyInfo i;
+        i.id = k.id;
+        i.label = k.label.empty() ? k.id : k.label;
         out.push_back(std::move(i));
     }
     return out;
-}
-
-std::optional<SshProfileInfo> SshService::profileInfo(const std::string& id) const {
-    auto p = store_.findProfile(id);
-    if (!p) return std::nullopt;
-    SshProfileInfo i;
-    i.id = p->id; i.name = p->displayName(); i.host = p->host; i.port = p->port; i.user = p->user;
-    i.auth = p->useKey ? "key" : "password";
-    i.hasSecret = p->useKey ? !p->keyFile.empty() : false;
-    return i;
 }
 
 std::shared_ptr<SshConnection> SshService::get(const std::string& connId) {
@@ -594,45 +594,45 @@ void SshService::shutdown() {
     // destructors join
 }
 
-std::string SshService::connectProfile(const std::string& profileId, int reqId,
-                                       std::string& errorName, std::string& errorMsg,
-                                       const std::string& knownHostPolicy) {
-    auto p = store_.findProfile(profileId);
-    if (!p) { errorName = "ProfileError"; errorMsg = "Profil SSH introuvable: " + profileId; return {}; }
-    if (p->host.empty() || p->user.empty()) { errorName = "ProfileError"; errorMsg = "Profil SSH incomplet (host/user)"; return {}; }
+std::string SshService::connect(const std::string& host, int port, const std::string& user,
+                                const std::string& password, const std::string& keyId,
+                                int reqId, std::string& errorName, std::string& errorMsg,
+                                const std::string& knownHostPolicy) {
+    if (host.empty() || user.empty()) { errorName = "SshError"; errorMsg = "host/user requis"; return {}; }
+    if (port <= 0 || port > 65535) { errorName = "SshError"; errorMsg = "port invalide"; return {}; }
+
+    SshConnectionInfo info;
+    info.host = host;
+    info.port = port;
+    info.user = user;
+    info.keyId = keyId;
 
     std::string keyPem;
-    if (p->useKey) {
-        if (p->keyFile.empty()) { errorName = "ProfileError"; errorMsg = "Profil SSH sans cle configuree"; return {}; }
+    if (!keyId.empty()) {
         try {
-            keyPem = store_.readKey(p->keyFile);
+            keyPem = store_.readKey(keyId);
         } catch (const std::exception& e) {
-            errorName = "ProfileError"; errorMsg = std::string("Cle SSH illisible: ") + e.what(); return {};
+            errorName = "KeyError";
+            errorMsg = std::string("Clé SSH illisible: ") + e.what();
+            return {};
         }
+        info.auth = "key";
+    } else if (!password.empty()) {
+        info.auth = "password";
+    } else {
+        info.auth = "none";
     }
+    info.hasSecret = !password.empty();
 
     const std::string connId = nextConnId();
-    auto conn = std::make_shared<SshConnection>(*this, connId, *p, keyPem, std::string(), knownHostPolicy);
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        conns_[connId] = conn;
-    }
-    conn->start(reqId);
-    return connId;
-}
-
-std::string SshService::connectAdHoc(const std::string& host, int port, const std::string& user,
-                                     const std::string& password, int reqId,
-                                     std::string& errorName, std::string& errorMsg,
-                                     const std::string& knownHostPolicy) {
-    if (host.empty() || user.empty()) { errorName = "SshError"; errorMsg = "host/user requis"; return {}; }
-    SshProfileRecord p;
-    p.id = ""; p.name = host; p.host = host; p.port = port; p.user = user; p.useKey = false;
-    const std::string connId = nextConnId();
-    auto conn = std::make_shared<SshConnection>(*this, connId, p, std::string(), password, knownHostPolicy);
+    auto conn = std::make_shared<SshConnection>(*this, connId, info, keyPem, password, knownHostPolicy);
     { std::lock_guard<std::mutex> lk(mtx_); conns_[connId] = conn; }
     conn->start(reqId);
     return connId;
 }
 
 } // namespace sm
+
+
+
+

@@ -18,6 +18,7 @@ int renderScreen(Fl_Group* parent, const sm::Screen& screen, int x, int y, int W
                  const std::map<std::string,std::string>& storedValues = {});
 
 void clearFocusMap();
+void beginRenderContexts();
 std::pair<std::string,std::string> focusedWidgetId();
 void restoreFocus(const std::string& screenId, const std::string& widgetId);
 } // namespace ui

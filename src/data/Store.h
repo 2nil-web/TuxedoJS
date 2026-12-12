@@ -1,41 +1,31 @@
 ﻿#pragma once
 #include "core/Json.h"
-#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sm {
 
-struct SshProfileRecord {
-    std::string id;
-    std::string name;
-    std::string host;
-    std::string user;
-    std::string keyFile;   // nom de fichier dans <baseDir>/keys (jamais exposé au JS)
-    std::string keyLabel;
-    std::string startCommand;
-    int port = 22;
-    bool useKey = false;
-
-    std::string displayName() const { return name.empty() ? host : name; }
-};
-
-// Store compatible TuxedoSSH (.3) : partage le même répertoire par défaut
-// (%USERPROFILE%/.config/tuxssh sous Windows) pour réutiliser profils/clés/known_hosts.
-// Aucune clé privée n'est exposée au JS ; seul profileId transite.
+// Magasin local SSH de TuxedoJS (indépendant de TuxedoSSH).
+// Stocke les clés privées importées et le known_hosts local.
+// Aucune clé privée / secret n'est exposé au JS ; seul un identifiant (id/nom) transite.
 class TuxSshStore {
 public:
     explicit TuxSshStore(std::string dir = {});
 
     std::string baseDir;
     std::string keysDir() const;
-    std::string profilesPath() const;
     std::string knownHostsPath() const;
 
-    std::vector<SshProfileRecord> loadProfiles() const;
-    std::optional<SshProfileRecord> findProfile(const std::string& id) const;
+    struct KeyInfo {
+        std::string id;    // nom de fichier dans keys/
+        std::string label; // label d'affichage (dérivé du nom de fichier)
+    };
+
+    std::vector<KeyInfo> listKeys() const;
+    bool hasKey(const std::string& name) const;
 
     std::map<std::string, std::string> readKnownHosts() const;
     void writeKnownHosts(const std::map<std::string, std::string>& m) const;
@@ -50,6 +40,7 @@ public:
 private:
     static std::string readFile(const std::string& path);
     static void writeFile(const std::string& path, const std::string& content);
+    static bool validKeyName(const std::string& name);
 };
 
 } // namespace sm

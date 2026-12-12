@@ -18,17 +18,17 @@ static std::string homeDir() {
 }
 
 std::string TuxSshStore::defaultBaseDir() {
-    return (fs::path(homeDir()) / ".config" / "tuxssh").string();
+    // Keystore SSH de TuxedoJS (indépendant de TuxedoSSH).
+    return (fs::path(homeDir()) / ".config" / "tuxjs").string();
 }
 
 TuxSshStore::TuxSshStore(std::string dir) {
     if (dir.empty()) dir = defaultBaseDir();
     baseDir = dir;
-    // Lecture seule côté TuxedoJS : on ne crée pas le store, mais on tolère son absence.
+    // Pas de création forcée ici (lecture côté runtime).
 }
 
 std::string TuxSshStore::keysDir() const { return (fs::path(baseDir) / "keys").string(); }
-std::string TuxSshStore::profilesPath() const { return (fs::path(baseDir) / "profiles.json").string(); }
 std::string TuxSshStore::knownHostsPath() const { return (fs::path(baseDir) / "known_hosts.json").string(); }
 
 std::string TuxSshStore::readFile(const std::string& path) {
@@ -47,39 +47,31 @@ void TuxSshStore::writeFile(const std::string& path, const std::string& content)
     f << content;
 }
 
-std::vector<SshProfileRecord> TuxSshStore::loadProfiles() const {
-    std::vector<SshProfileRecord> out;
-    const std::string txt = readFile(profilesPath());
-    if (txt.empty()) return out;
-    try {
-        JsonValue v = Json::parse(txt);
-        if (!v.isArray()) return out;
-        for (auto& e : *v.asArray()) {
-            if (!e.isObject()) continue;
-            auto& m = *e.asObject();
-            SshProfileRecord p;
-            if (auto x = m.get("id"); x && x->isString()) p.id = *x->asString(); else continue;
-            if (auto x = m.get("name"); x && x->isString()) p.name = *x->asString();
-            if (auto x = m.get("host"); x && x->isString()) p.host = *x->asString();
-            if (auto x = m.get("port"); x && x->isNumber()) p.port = (int)x->asNumber(22);
-            if (auto x = m.get("user"); x && x->isString()) p.user = *x->asString();
-            if (auto x = m.get("useKey"); x && x->isBool()) p.useKey = *x->asBool();
-            if (auto x = m.get("keyFile"); x && x->isString()) p.keyFile = *x->asString();
-            if (auto x = m.get("keyLabel"); x && x->isString()) p.keyLabel = *x->asString();
-            if (auto x = m.get("startCommand"); x && x->isString()) p.startCommand = *x->asString();
-            out.push_back(std::move(p));
-        }
-    } catch (...) {
-        // Profil illisible : on renvoie ce qu'on a (plutôt que planter le runtime JS).
+bool TuxSshStore::validKeyName(const std::string& name) {
+    if (name.empty()) return false;
+    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return false;
+    if (name.find("..") != std::string::npos) return false;
+    return true;
+}
+
+std::vector<TuxSshStore::KeyInfo> TuxSshStore::listKeys() const {
+    std::vector<KeyInfo> out;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(keysDir(), ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        KeyInfo k;
+        k.id = e.path().filename().string();
+        k.label = k.id; // pas de métadonnées séparées pour l'instant
+        out.push_back(std::move(k));
     }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b){ return a.id < b.id; });
     return out;
 }
 
-std::optional<SshProfileRecord> TuxSshStore::findProfile(const std::string& id) const {
-    for (auto& p : loadProfiles()) {
-        if (p.id == id) return p;
-    }
-    return std::nullopt;
+bool TuxSshStore::hasKey(const std::string& name) const {
+    if (!validKeyName(name)) return false;
+    std::error_code ec;
+    return fs::exists(fs::path(keysDir()) / name, ec) && !ec;
 }
 
 std::map<std::string, std::string> TuxSshStore::readKnownHosts() const {
@@ -115,9 +107,7 @@ void TuxSshStore::saveKnownHost(const std::string& hostPort, const std::string& 
 }
 
 std::string TuxSshStore::readKey(const std::string& name) const {
-    if (name.empty() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
-        throw std::runtime_error("Invalid key name");
-    }
+    if (!validKeyName(name)) throw std::runtime_error("Invalid key name");
     const std::string p = (fs::path(keysDir()) / name).string();
     const std::string d = readFile(p);
     if (d.empty()) throw std::runtime_error("Key file missing");

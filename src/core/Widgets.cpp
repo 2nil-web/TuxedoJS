@@ -1,4 +1,4 @@
-#include "core/Widgets.h"
+﻿#include "core/Widgets.h"
 #include "core/Version.h"
 #include <cmath>
 #include <cctype>
@@ -200,8 +200,10 @@ static void parseCommon(Widget& w, const JsonObjectOrdered& m) {
     w.id = Fields::str(m, "id");
     if (auto v = m.get("span")) w.span = *v;
     if (auto v = m.get("order")) w.order = *v;
-    w.show = toLower(Fields::str(m, "show"));
-    w.hide = toLower(Fields::str(m, "hide"));
+    // Keep show/hide present as explicit values (including empty string) so
+    // a setWidget patch can clear them back to "always visible".
+    if (auto v = m.get("show")) w.show = toLower(Fields::display(*v).value_or(""));
+    if (auto v = m.get("hide")) w.hide = toLower(Fields::display(*v).value_or(""));
     w.grow = Fields::boolean(m, "grow");
     w.klass = Fields::str(m, "class");
     if (auto v = m.get("on"); v && v->isObject()) w.onEvents = *v->asObject();
@@ -304,6 +306,7 @@ WidgetPtr WidgetParser::parse(const JsonObjectOrdered& m) {
         if (i->numeric) i->kind = "number";
         if (i->kind != "text" && i->kind != "password" && i->kind != "number" &&
             i->kind != "email" && i->kind != "search") i->kind = "text";
+        if (auto wv = m.get("width")) { if (wv->isString() || wv->isNumber()) { auto d = Fields::display(*wv); if (d) i->width = *d; } }
         return finish(i);
     }
     if (typ == "select") {
@@ -391,7 +394,7 @@ std::string Responses::hello(const Viewport& vp) {
     JsonObjectOrdered o;
     o.items = {
         {"event", "hello"},
-        {"app", "TuxedoSSH"},
+        {"app", "TuxedoJS"},
         {"protocol", (long long)PROTOCOL},
         {"spec", "tuxedo-ui/1"},
         {"engine", std::string("TuxedoJS/") + kVersion},
@@ -503,3 +506,7 @@ JsonValue Responses::collectValues(const Screen& screen, const std::map<std::str
 }
 
 } // namespace sm
+
+
+
+

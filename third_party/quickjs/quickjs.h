@@ -323,7 +323,11 @@ static inline JSValue __JS_NewShortBigInt(JSContext *ctx, int64_t d)
 {
     JSValue v;
     v.tag = JS_TAG_SHORT_BIG_INT;
+#ifdef _MSC_VER
+    v.u.short_big_int = (unsigned int)d;
+#else
     v.u.short_big_int = d;
+#endif
     return v;
 }
 
@@ -619,9 +623,17 @@ static js_force_inline JSValue JS_NewInt64(JSContext *ctx, int64_t val)
 {
     JSValue v;
     if (val == (int32_t)val) {
+#ifdef _MSC_VER
+        v = JS_NewInt32(ctx, (int32_t)val);
+#else
         v = JS_NewInt32(ctx, val);
+#endif
     } else {
+#ifdef _MSC_VER
+        v = __JS_NewFloat64(ctx, (double)val);
+#else
         v = __JS_NewFloat64(ctx, val);
+#endif
     }
     return v;
 }

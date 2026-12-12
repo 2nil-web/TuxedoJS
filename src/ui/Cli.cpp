@@ -29,9 +29,10 @@ static std::string helpText() {
     s += "  tuxjs --version               Show version\n\n";
     s += "Notes:\n";
     s += "  - Store directory: %USERPROFILE%\\.config\\tuxjs (scripts.json, settings.json, keys/, scripts/)\n";
-    s += "  - TuxedoSSH profiles are read from %USERPROFILE%\\.config\\tuxssh\n";
+    s += "  - SSH keys are read from %USERPROFILE%\\.config\\tuxjs\\keys (keyId). No secret is exposed to JS.\n";
     s += "  - External scripts run with main() by default; use --startup to choose a function.\n";
-    s += "  - SSH secrets are not exposed to JavaScript; use profileId or password in script when needed.\n";
+    s += "  - SSH: tux.ssh.connect({host,port,user,keyId,password,strictHostKeyChecking|knownHost}) returns a conn.\n";
+  s += "    keyId refers to an imported key name in .config/tuxjs/keys. strictHostKeyChecking:false (or knownHost:'ignore') skips host key check.\n";
     return s;
 }
 
@@ -73,3 +74,4 @@ LaunchRequest parseCli(int argc, char** argv) {
 }
 
 } // namespace tuxjs
+
