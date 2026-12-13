@@ -94,10 +94,15 @@ DEPS := $(OBJECTS:.o=.d) $(QJS_OBJECTS:.o=.d)
 
 .PHONY: all clean run
 
-all: $(TARGET)
+all: SmartTuxJS.png $(TARGET)
 
 $(TARGET): $(OBJECTS) $(QJS_OBJECTS) $(RES_OBJS)
 	$(LINK.cc) $(OBJECTS) $(QJS_OBJECTS) $(RES_OBJS) $(LOADLIBES) $(LDLIBS) -o $@
+	@echo $(RES_OBJS)
+
+SmartTuxJS.png : SmartTuxJS.svg
+	rsvg-convert -w 512 -h 512 SmartTuxJS.svg -o SmartTuxJS.png
+	magick SmartTuxJS.png -background transparent -define icon:auto-resize=256,128,64,48,32,16 msvc/appicon.ico
 
 # Règle pour la ressource Windows (uniquement si l'icône est disponible)
 ifneq ($(RES_OBJS),)

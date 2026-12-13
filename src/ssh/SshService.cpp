@@ -18,6 +18,7 @@
 #include <poll.h>
 #endif
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <chrono>
@@ -53,7 +54,8 @@ static void waitSocket(SocketT sock, LIBSSH2_SESSION* session) {
 }
 #endif
 
-SocketT connectTcp(const std::string& host, int port, std::string& err) {
+SocketT connectTcp(const std::string& host, int port, std::string& err, int timeoutMs) {
+    const int tmo = std::max(1, timeoutMs);
 #ifdef _WIN32
     sm_init_winsock();
 #endif
@@ -72,7 +74,7 @@ SocketT connectTcp(const std::string& host, int port, std::string& err) {
         u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
         int rc = ::connect(s, p->ai_addr, (int)p->ai_addrlen);
         if (rc < 0 && WSAGetLastError() != WSAEWOULDBLOCK && WSAGetLastError() != WSAEINPROGRESS) { sm_close_socket(s); s = kInvalidSocket; continue; }
-        fd_set wf; FD_ZERO(&wf); FD_SET(s, &wf); timeval tv{15,0};
+        fd_set wf; FD_ZERO(&wf); FD_SET(s, &wf); timeval tv{ tmo / 1000, (tmo % 1000) * 1000 };
         if (select(0, nullptr, &wf, nullptr, &tv) <= 0) { sm_close_socket(s); s = kInvalidSocket; continue; }
         int soerr = 0; socklen_t el = sizeof(soerr); getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&soerr, &el);
         if (soerr) { sm_close_socket(s); s = kInvalidSocket; continue; }
@@ -82,7 +84,7 @@ SocketT connectTcp(const std::string& host, int port, std::string& err) {
         int rc = ::connect(s, p->ai_addr, p->ai_addrlen);
         if (rc < 0 && errno != EINPROGRESS) { sm_close_socket(s); s = kInvalidSocket; continue; }
         pollfd pfd{ s, POLLOUT, 0 };
-        if (poll(&pfd, 1, 15000) <= 0) { sm_close_socket(s); s = kInvalidSocket; continue; }
+        if (poll(&pfd, 1, tmo) <= 0) { sm_close_socket(s); s = kInvalidSocket; continue; }
         int soerr = 0; socklen_t el = sizeof(soerr); getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &el);
         if (soerr) { sm_close_socket(s); s = kInvalidSocket; continue; }
         fcntl(s, F_SETFL, flags);
@@ -117,9 +119,10 @@ void initLibSsh2Once() {
 // ---------------------------------------------------------------------------
 
 SshConnection::SshConnection(SshService& svc, std::string connId, SshConnectionInfo info, std::string keyPem,
-                             std::string password, std::string knownHostPolicy)
+                             std::string password, std::string knownHostPolicy, int connectTimeoutMs)
     : svc_(svc), connId_(std::move(connId)), info_(std::move(info)), keyPem_(std::move(keyPem)),
-      password_(std::move(password)), knownHostPolicy_(std::move(knownHostPolicy)) {}
+      password_(std::move(password)), knownHostPolicy_(std::move(knownHostPolicy)),
+      connectTimeoutMs_(connectTimeoutMs) {}
 
 SshConnection::~SshConnection() {
     requestClose();
@@ -174,7 +177,7 @@ std::string SshConnection::verifyHostKey() {
 bool SshConnection::doConnect(int reqId) {
     initLibSsh2Once();
     std::string err;
-    SocketT s = connectTcp(info_.host, info_.port, err);
+    SocketT s = connectTcp(info_.host, info_.port, err, connectTimeoutMs_);
     if (s == kInvalidSocket) {
         SshEvent ev; ev.kind = SshEvent::Kind::ConnectError; ev.reqId = reqId; ev.connId = connId_;
         ev.name = "NetworkError"; ev.message = err;
@@ -197,6 +200,8 @@ bool SshConnection::doConnect(int reqId) {
         return false;
     }
     libssh2_session_set_blocking(session_, 1);
+    // Budget global : TCP (deja borne) + handshake + auth.
+    libssh2_session_set_timeout(session_, connectTimeoutMs_ > 0 ? connectTimeoutMs_ : 15000);
 
     if (libssh2_session_handshake(session_, sock_) != 0) {
         const std::string msg = lastSshError(session_, "SSH handshake failed");
@@ -460,6 +465,8 @@ void SshConnection::doShellClose(const Command& cmd) {
 void SshConnection::threadMain(int connectReqId) {
     if (!doConnect(connectReqId)) return;
     libssh2_session_set_blocking(session_, 1);
+    // Le timeout de connexion ne doit pas s'appliquer aux exec/shell (ils ont leur propre logique).
+    libssh2_session_set_timeout(session_, 0);
 
     for (;;) {
         // Poll shell data (session en non-bloquant quand des shells sont actifs).
@@ -597,7 +604,9 @@ void SshService::shutdown() {
 std::string SshService::connect(const std::string& host, int port, const std::string& user,
                                 const std::string& password, const std::string& keyId,
                                 int reqId, std::string& errorName, std::string& errorMsg,
-                                const std::string& knownHostPolicy) {
+                                const std::string& knownHostPolicy, int timeoutMs) {
+    if (timeoutMs < 1000) timeoutMs = 1000;
+    if (timeoutMs > 600000) timeoutMs = 600000;
     if (host.empty() || user.empty()) { errorName = "SshError"; errorMsg = "host/user requis"; return {}; }
     if (port <= 0 || port > 65535) { errorName = "SshError"; errorMsg = "port invalide"; return {}; }
 
@@ -625,7 +634,7 @@ std::string SshService::connect(const std::string& host, int port, const std::st
     info.hasSecret = !password.empty();
 
     const std::string connId = nextConnId();
-    auto conn = std::make_shared<SshConnection>(*this, connId, info, keyPem, password, knownHostPolicy);
+    auto conn = std::make_shared<SshConnection>(*this, connId, info, keyPem, password, knownHostPolicy, timeoutMs);
     { std::lock_guard<std::mutex> lk(mtx_); conns_[connId] = conn; }
     conn->start(reqId);
     return connId;

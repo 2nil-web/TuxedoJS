@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="256" height="256" data-name="Layer 1" version="1.1" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <defs>
+  <style>.cls-1{fill-rule:evenodd;}</style>
+ </defs>
+ <title>nas-drives</title>
+ <metadata>
+  <rdf:RDF>
+   <cc:Work rdf:about="">
+    <dc:title>nas-drives</dc:title>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <path class="cls-1" d="m215.19 4c2.3821 0.097743 4.5131 1.6709 5.5144 4.0708l32.143 69.022c0.45556 0.96909 0.6946 2.0454 0.69699 3.1384v0.4321l0.45098 159.97c0.0123 3.6927-2.6778 6.6964-6.0063 6.7089h-239.99c-3.3333 1e-4 -6.0291-3.011-6.0063-6.7089v-160.72l33.66-72.342c1.0247-2.1914 3.0636-3.5678 5.2889-3.5705zm-170.15 13.372-26.977 56.173h219.67l-26.424-56.195zm-31.016 69.522v147.09h227.81l-0.49198-147.09z" fill="#515151" stroke-width="2.1592"/>
+ <rect transform="rotate(90)" x="103.81" y="-197.15" width="105.7" height="72.297" fill="#4e4c4d" stroke-width="2.6693"/>
+ <g fill="#656766" stroke-width="2.763">
+  <path d="m135.78 208.46v-98.859c0-11.361-8.2652-20.571-18.461-20.571h-5e-5c-10.196 0-18.461 9.2098-18.461 20.571v98.859c0 11.361 8.2652 20.571 18.461 20.571h5e-5c10.196 0 18.461-9.2098 18.461-20.571z"/>
+  <path d="m182.03 208.46v-98.859c0-11.361-8.2652-20.571-18.461-20.571h-3e-5c-10.196 0-18.461 9.2098-18.461 20.571v98.859c0 11.361 8.2652 20.571 18.461 20.571h3e-5c10.196 0 18.461-9.2098 18.461-20.571z"/>
+  <path d="m228.25 208.46v-98.859c0-11.361-8.2652-20.571-18.461-20.571h-2e-5c-10.196 0-18.461 9.2098-18.461 20.571v98.859c0 11.361 8.2652 20.571 18.461 20.571h2e-5c10.196 0 18.461-9.2098 18.461-20.571z"/>
+ </g>
+ <g transform="matrix(0 3.0432 -3.0432 0 231 88.02)">
+  <circle cx="8.513" cy="6.717" r="2.7146" fill="#ec6e62"/>
+  <circle cx="16.228" cy="6.717" r="2.7146" fill="#85bd57"/>
+ </g>
+ <g transform="matrix(0 3.0432 -3.0432 0 239.81 88.02)">
+  <circle cx="8.513" cy="24.995" r="2.7146" fill="#ec6e62"/>
+  <circle cx="16.228" cy="24.995" r="2.7146" fill="#85bd57"/>
+ </g>
+ <g transform="matrix(0 3.0432 -3.0432 0 249.81 88.02)">
+  <circle cx="8.513" cy="43.283" r="2.7146" fill="#ec6e62"/>
+  <circle cx="16.228" cy="43.283" r="2.7146" fill="#85bd57"/>
+ </g>
+ <g>
+  <circle transform="rotate(90)" cx="116.07" cy="-46" r="13.814" fill="#888" stroke-width="5.089"/>
+  <rect transform="rotate(90)" x="152.39" y="-64.166" width="15.291" height="36.331" fill="#e11919" stroke-width=".7197"/>
+  <rect transform="rotate(90)" x="182.25" y="-64.166" width="15.291" height="36.331" fill="#3be119" stroke-width=".7197"/>
+ </g>
+</svg>

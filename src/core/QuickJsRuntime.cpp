@@ -1357,7 +1357,7 @@ JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int argc, JSValueCo
         JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]);
         self->dispatchEvent("error", errorPayload("permission 'ssh.connect' absente", "ssh")); return p;
     }
-    std::string host, user, password, keyId, knownHost = "tofu"; int port = 22;
+    std::string host, user, password, keyId, knownHost = "tofu"; int port = 22; int timeoutMs = 15000;
     if (argc >= 1 && JS_IsObject(argv[0])) {
         JSValue v;
         v=JS_GetPropertyStr(ctx,argv[0],"host"); if(JS_IsString(v)) host=toCString(ctx,v); JS_FreeValue(ctx,v);
@@ -1381,6 +1381,8 @@ JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int argc, JSValueCo
             else if (sv == "yes" || sv == "strict" || sv == "true") knownHost = "strict";
         }
         JS_FreeValue(ctx, v);
+        v=JS_GetPropertyStr(ctx,argv[0],"timeoutMs"); if(JS_IsNumber(v)){ int64_t t=15000; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t; } JS_FreeValue(ctx,v);
+        v=JS_GetPropertyStr(ctx,argv[0],"timeout"); if(JS_IsNumber(v)){ int64_t t=timeoutMs; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t; } JS_FreeValue(ctx,v);
     } else {
         // Compat minimal: connect("host", {user,...}) pas supporté sans host explicite; exiger un objet.
     }
@@ -1389,9 +1391,11 @@ JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int argc, JSValueCo
     else if (knownHost == "yes" || knownHost == "true") knownHost = "strict";
     else if (knownHost.empty()) knownHost = "tofu";
     else if (knownHost != "strict" && knownHost != "tofu" && knownHost != "ignore") knownHost = "tofu";
+    if (timeoutMs < 1000) timeoutMs = 1000;
+    if (timeoutMs > 600000) timeoutMs = 600000;
 
     std::string errName, errMsg; const int reqId = self->nextReqId++;
-    const std::string connId = self->ssh.connect(host, port, user, password, keyId, reqId, errName, errMsg, knownHost);
+    const std::string connId = self->ssh.connect(host, port, user, password, keyId, reqId, errName, errMsg, knownHost, timeoutMs);
     if (connId.empty()) {
         JSValue f[2]={JS_UNDEFINED,JS_UNDEFINED}; JSValue p=JS_NewPromiseCapability(ctx,f); JSValue err=makeJsError(ctx, errName.empty()?"SshError":errName, errMsg.empty()?"Connexion impossible":errMsg);
         JSValue r=JS_Call(ctx,f[1],JS_UNDEFINED,1,&err); JS_FreeValue(ctx,r); JS_FreeValue(ctx,err); JS_FreeValue(ctx,f[0]); JS_FreeValue(ctx,f[1]);

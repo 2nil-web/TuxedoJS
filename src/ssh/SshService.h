@@ -63,7 +63,7 @@ class SshService;
 class SshConnection : public std::enable_shared_from_this<SshConnection> {
 public:
     SshConnection(SshService& svc, std::string connId, SshConnectionInfo info, std::string keyPem,
-                  std::string password, std::string knownHostPolicy);
+                  std::string password, std::string knownHostPolicy, int connectTimeoutMs = 15000);
     ~SshConnection();
 
     void start(int reqId);
@@ -121,6 +121,7 @@ private:
     std::string keyPem_;      // gardé en mémoire côté C++, jamais exposé au JS
     std::string password_;    // mot de passe/passphrase éventuel
     std::string knownHostPolicy_; // "strict" | "tofu" | "ignore"
+    int connectTimeoutMs_ = 15000; // budget TCP + handshake + auth (ms)
 
     std::atomic<bool> connected_{false};
     std::atomic<bool> stop_{false};
@@ -159,7 +160,7 @@ public:
     std::string connect(const std::string& host, int port, const std::string& user,
                         const std::string& password, const std::string& keyId,
                         int reqId, std::string& errorName, std::string& errorMsg,
-                        const std::string& knownHostPolicy);
+                        const std::string& knownHostPolicy, int timeoutMs = 15000);
 
     std::shared_ptr<SshConnection> get(const std::string& connId);
     void remove(const std::string& connId);
