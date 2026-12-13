@@ -66,7 +66,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(FLTK_ROOT)\lib;$(ProjectDir)..\.3-TuxedoSSH-for-PC\msvc\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>fltk_imagesd.lib;fltk_pngd.lib;fltk_jpegd.lib;fltk_zd.lib;fltkd.lib;libssh2.lib;libcrypto_static.lib;gdiplus.lib;ole32.lib;uuid.lib;comctl32.lib;ws2_32.lib;winspool.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>fltk_imagesd.lib;fltk_pngd.lib;fltk_jpegd.lib;fltk_zd.lib;fltkd.lib;libssh2.lib;libcrypto_static.lib;gdiplus.lib;ole32.lib;uuid.lib;comctl32.lib;ws2_32.lib;iphlpapi.lib;winspool.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -92,7 +92,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalLibraryDirectories>$(FLTK_ROOT)\lib;$(ProjectDir)..\.3-TuxedoSSH-for-PC\msvc\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>fltk_images.lib;fltk_png.lib;fltk_jpeg.lib;fltk_z.lib;fltk.lib;libssh2.lib;libcrypto_static.lib;gdiplus.lib;ole32.lib;uuid.lib;comctl32.lib;ws2_32.lib;winspool.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>fltk_images.lib;fltk_png.lib;fltk_jpeg.lib;fltk_z.lib;fltk.lib;libssh2.lib;libcrypto_static.lib;gdiplus.lib;ole32.lib;uuid.lib;comctl32.lib;ws2_32.lib;iphlpapi.lib;winspool.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup Label="Source Files">
@@ -107,6 +107,7 @@
     <ClCompile Include="src\data\Store.cpp" />
     <ClCompile Include="src\data\ScriptStore.cpp" />
     <ClCompile Include="src\net\WakeOnLan.cpp" />
+    <ClCompile Include="src\net\NetworkInfo.cpp" />
     <ClCompile Include="src\ssh\SshService.cpp" />
     <ClCompile Include="src\ui\WidgetRender.cpp" />
     <ClCompile Include="src\ui\AppIcon.cpp" />
@@ -148,6 +149,7 @@
     <ClInclude Include="src\data\Store.h" />
     <ClInclude Include="src\data\ScriptStore.h" />
     <ClInclude Include="src\net\WakeOnLan.h" />
+    <ClInclude Include="src\net\NetworkInfo.h" />
     <ClInclude Include="src\ssh\SshService.h" />
     <ClInclude Include="src\ui\WidgetRender.h" />
     <ClInclude Include="src\ui\AppIcon.h" />

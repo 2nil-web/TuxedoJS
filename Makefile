@@ -41,6 +41,7 @@ ifeq ($(OS),Windows_NT)
   # Pour MSYS2 UCRT64 ou MinGW-w64
   LDFLAGS += -static
   LDLIBS += -lws2_32 \
+      -liphlpapi \
       $(shell fltk-config --use-images --ldstaticflags | sed 's/.dll//g') \
       $(shell pkg-config --static --libs libssh2) \
       -lcrypto -lpthread -lm

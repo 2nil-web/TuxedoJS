@@ -1,6 +1,8 @@
 ﻿#include "core/QuickJsRuntime.h"
 #include "core/Json.h"
 #include "core/Widgets.h"
+#include "net/NetworkInfo.h"
+#include "net/WakeOnLan.h"
 #include "ssh/SshService.h"
 
 #include <quickjs/quickjs.h>
@@ -291,6 +293,9 @@ struct QuickJsApi {
     static JSValue setInterval(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue clearInterval(JSContext*, JSValueConst, int, JSValueConst*);
 
+    static JSValue netWakeOnLan(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue netInterfaces(JSContext*, JSValueConst, int, JSValueConst*);
+
     static JSValue sshKeys(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue sshConnect(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue sshAttach(JSContext*, JSValueConst, int, JSValueConst*);
@@ -466,6 +471,11 @@ bool QuickJsRuntime::Impl::installApi(std::string& error) {
     JS_SetPropertyStr(ctx, ssh, "attach", JS_NewCFunction(ctx, &QuickJsApi::sshAttach, "attach", 1));
     JS_SetPropertyStr(ctx, ssh, "detach", JS_NewCFunction(ctx, &QuickJsApi::sshDetach, "detach", 0));
     JS_SetPropertyStr(ctx, tux, "ssh", ssh);
+
+    JSValue net = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, net, "wakeOnLan", JS_NewCFunction(ctx, &QuickJsApi::netWakeOnLan, "wakeOnLan", 2));
+    JS_SetPropertyStr(ctx, net, "interfaces", JS_NewCFunction(ctx, &QuickJsApi::netInterfaces, "interfaces", 0));
+    JS_SetPropertyStr(ctx, tux, "net", net);
 
     JS_SetPropertyStr(ctx, global, "tux", tux);
     JS_FreeValue(ctx, global);
@@ -1336,6 +1346,66 @@ void QuickJsRuntime::Impl::pumpSshEvents() {
 }
 
 // ---------------------------------------------------------------------------
+// QuickJsApi:: net
+// ---------------------------------------------------------------------------
+
+JSValue QuickJsApi::netWakeOnLan(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = impl(ctx);
+    if (!self) return JS_ThrowInternalError(ctx, "Runtime unavailable");
+    if (!self->hasPermission("net.wol")) {
+        return JS_Throw(ctx, makeJsError(ctx, "PermissionError",
+            "permission 'net.wol' absente de l'en-tete tuxedo:permissions"));
+    }
+    if (argc < 1 || !JS_IsString(argv[0])) {
+        return JS_ThrowTypeError(ctx, "wakeOnLan expects (mac, options?)");
+    }
+    const std::string mac = toCString(ctx, argv[0]);
+    std::string target = "255.255.255.255";
+    int port = 9;
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        JSValue v;
+        v = JS_GetPropertyStr(ctx, argv[1], "broadcast");
+        if (JS_IsString(v)) target = toCString(ctx, v);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, argv[1], "host");
+        if (JS_IsString(v)) target = toCString(ctx, v);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, argv[1], "port");
+        if (JS_IsNumber(v)) { int32_t n = port; JS_ToInt32(ctx, &n, v); port = n; }
+        JS_FreeValue(ctx, v);
+    }
+    std::string error;
+    const WolResult res = sendWakeOnLan(mac, target, port, error);
+    if (!res.ok) {
+        return JS_Throw(ctx, makeJsError(ctx, "WolError",
+            error.empty() ? "Wake-on-LAN failed" : error));
+    }
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, 1));
+    JS_SetPropertyStr(ctx, obj, "bytes", JS_NewInt32(ctx, static_cast<int32_t>(res.bytes)));
+    JS_SetPropertyStr(ctx, obj, "mac", JS_NewString(ctx, res.mac.c_str()));
+    JS_SetPropertyStr(ctx, obj, "target", JS_NewString(ctx, res.target.c_str()));
+    return obj;
+}
+
+JSValue QuickJsApi::netInterfaces(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    JSValue arr = JS_NewArray(ctx);
+    auto* self = impl(ctx);
+    if (!self || !self->hasPermission("net.wol")) return arr;
+    const auto list = listLocalInterfaces();
+    uint32_t i = 0;
+    for (const auto& it : list) {
+        JSValue obj = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, obj, "address", JS_NewString(ctx, it.address.c_str()));
+        JS_SetPropertyStr(ctx, obj, "netmask", JS_NewString(ctx, it.netmask.c_str()));
+        JS_SetPropertyStr(ctx, obj, "broadcast", JS_NewString(ctx, it.broadcast.c_str()));
+        JS_SetPropertyStr(ctx, obj, "prefix", JS_NewInt32(ctx, it.prefix));
+        JS_SetPropertyUint32(ctx, arr, i++, obj);
+    }
+    return arr;
+}
+
+// ---------------------------------------------------------------------------
 // QuickJsApi:: SSH
 // ---------------------------------------------------------------------------
 
@@ -1383,6 +1453,7 @@ JSValue QuickJsApi::sshConnect(JSContext* ctx, JSValueConst, int argc, JSValueCo
         JS_FreeValue(ctx, v);
         v=JS_GetPropertyStr(ctx,argv[0],"timeoutMs"); if(JS_IsNumber(v)){ int64_t t=15000; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t; } JS_FreeValue(ctx,v);
         v=JS_GetPropertyStr(ctx,argv[0],"timeout"); if(JS_IsNumber(v)){ int64_t t=timeoutMs; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t; } JS_FreeValue(ctx,v);
+        v=JS_GetPropertyStr(ctx,argv[0],"timeOutMs"); if(JS_IsNumber(v)){ int64_t t=timeoutMs; JS_ToInt64(ctx,&t,v); timeoutMs=(int)t; } JS_FreeValue(ctx,v);
     } else {
         // Compat minimal: connect("host", {user,...}) pas supporté sans host explicite; exiger un objet.
     }

@@ -32,7 +32,7 @@ static std::string helpText() {
     s += "  - SSH keys are read from %USERPROFILE%\\.config\\tuxjs\\keys (keyId). No secret is exposed to JS.\n";
     s += "  - External scripts run with main() by default; use --startup to choose a function.\n";
     s += "  - SSH: tux.ssh.connect({host,port,user,keyId,password,strictHostKeyChecking|knownHost,timeoutMs}) returns a conn.\n";
-  s += "    keyId refers to an imported key name in .config/tuxjs/keys. strictHostKeyChecking:false (or knownHost:'ignore') skips host key check. timeoutMs defaults to 15000 ms (range 1000..600000).\n";
+  s += "    keyId refers to an imported key name in .config/tuxjs/keys. strictHostKeyChecking:false (or knownHost:'ignore') skips host key check. timeoutMs defaults to 15000 ms (range 1000..600000; aliases: timeout, timeOutMs).\n";
     return s;
 }
 

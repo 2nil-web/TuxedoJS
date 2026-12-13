@@ -460,6 +460,24 @@ sont levées comme `WolError` ; une permission absente lève `PermissionError`.
 Pour réveiller une machine sur un autre sous-réseau, utilisez un broadcast dirigé
 ou un proxy WoL (ex. redirection UDP sur une Freebox).
 
+### 6.8 Interfaces locales — `tux.net.interfaces()` **[extension PC]**
+
+```ts
+tux.net.interfaces(): Array<{
+  address: string;    // ex. "192.168.1.3"
+  netmask: string;    // ex. "255.255.255.0"
+  broadcast: string;  // ex. "192.168.1.255"
+  prefix: number;     // ex. 24
+}>
+```
+
+Retourne les interfaces IPv4 actives (hors loopback). Un script peut ainsi
+vérifier s'il se trouve sur le même sous-réseau qu'une cible et envoyer le
+Wake-on-LAN directement sur le LAN plutôt que via un proxy public.
+Nécessite la permission `net.wol`.
+
+Exemple : `examples/adaptative-wol.js`.
+
 ---
 
 ## 7. JSON et formats
