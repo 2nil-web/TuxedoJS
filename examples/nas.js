@@ -1,3 +1,4 @@
+// tuxedo:permissions ["ssh.connect","ssh.exec","net.wol"]
 // Script TuexdoJS permettant de controler si un serveur est allumé ou éteint (inaccessible)
 // Propose de l'éteindre, le redémarrer ou l'allumer selon le cas
 // Adapte l'allumage selon que l'on se trouve devant (IP publique) ou derrière un proxy WOL (sur un LAN)
@@ -185,7 +186,7 @@ function wol_poweron() {
     } catch (err) {
       var name = String((err && err.name) || "Error");
       var message = String((err && err.message) || err);
-      log("Info", "Echec");
+      tux.log("Info", "Echec");
       tux.log("Info", name + " : " + message);
       tux.log("error", name + " : " + message);
       return;
@@ -222,18 +223,19 @@ function log_error(func, err) {
 async function ssh_exec(cmd) {
   let conn = null;
   try {
-    const conn = await tux.ssh.connect({
+    conn = await tux.ssh.connect({
       host: HOST, port: PORT, user: USER, keyId: KEY_ID, strictHostKeyChecking: "no"
     });
 
     const r = await conn.exec(cmd);
     const out = ((r.stdout || "") + (r.stderr ? "\n[stderr]\n" + r.stderr : "")).trim();
     if (out) tux.log("Info ssh_exec", out);
-    conn.close();
     return 1;
   } catch (err) {
     log_error("ssh_exec", err);
     return 0;
+  } finally {
+    try { if (conn) conn.close(); } catch (_e) {}
   }
 }
 

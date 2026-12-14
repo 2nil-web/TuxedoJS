@@ -1,4 +1,4 @@
-﻿#include "ui/WidgetRender.h"
+#include "ui/WidgetRender.h"
 #include "core/Base64.h"
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
@@ -10,6 +10,7 @@
 #include <FL/Fl_Table_Row.H>
 #include <FL/Fl_SVG_Image.H>
 #include <FL/Fl_PNG_Image.H>
+#include <FL/Fl_JPEG_Image.H>
 #include <FL/Fl_Group.H>
 #include <FL/fl_draw.H>
 #include <FL/fl_ask.H>
@@ -76,8 +77,8 @@ struct BtnData { std::string screenId; std::string widgetId; std::optional<std::
 static void btnCb(Fl_Widget*, void* u) {
     auto* d = (BtnData*)u;
     if (!d) return;
-    // Copier avant le callback : un handler JS peut déclencher un rebuild UI
-    // qui détruit le widget/bouton et invalide ce contexte.
+    // Copier avant le callback : un handler JS peut dÃ©clencher un rebuild UI
+    // qui dÃ©truit le widget/bouton et invalide ce contexte.
     BtnData data = *d;
     if (data.confirm) {
         std::string msg = data.confirm->empty() ? "Confirmer ?" : *data.confirm;
@@ -85,26 +86,46 @@ static void btnCb(Fl_Widget*, void* u) {
     }
     if (data.cb) data.cb(data.screenId, data.widgetId);
 }
-
 static Fl_Image* decodeIcon(const sm::IconRef& icon, int sz) {
     try {
-        if (icon.kind == sm::IconKind::PNG) {
+        if (icon.kind == sm::IconKind::PNG || icon.kind == sm::IconKind::JPEG || icon.kind == sm::IconKind::OTHER) {
             auto bytes = sm::Base64::decode(icon.data);
             if (bytes.empty()) return nullptr;
-            auto* img = new Fl_PNG_Image(nullptr, bytes.data(), (int)bytes.size());
-            if (img->fail()) { delete img; return nullptr; }
-            Fl_Image* scaled = img->copy(sz, sz);
+            Fl_Image* img = nullptr;
+            if (icon.kind == sm::IconKind::PNG) {
+                img = new Fl_PNG_Image(nullptr, bytes.data(), (int)bytes.size());
+            } else {
+                img = new Fl_JPEG_Image(nullptr, bytes.data());
+                if (img && img->fail()) { delete img; img = nullptr; }
+                if (!img) img = new Fl_PNG_Image(nullptr, bytes.data(), (int)bytes.size());
+            }
+            if (!img || img->fail()) { delete img; return nullptr; }
+            int iw = img->w() > 0 ? img->w() : sz;
+            int ih = img->h() > 0 ? img->h() : sz;
+            double scale = std::min((double)sz / (double)iw, (double)sz / (double)ih);
+            int nw = std::max(1, (int)(iw * scale));
+            int nh = std::max(1, (int)(ih * scale));
+            Fl_Image* scaled = img->copy(nw, nh);
             delete img;
-            return scaled;
+            return scaled ? scaled : nullptr;
         }
         std::string svg;
         if (icon.base64) {
             auto bytes = sm::Base64::decode(icon.data);
             svg.assign((const char*)bytes.data(), bytes.size());
-        } else svg = icon.data;
+        } else {
+            svg = icon.data;
+        }
+        if (svg.empty()) return nullptr;
         auto* img = new Fl_SVG_Image(nullptr, svg.c_str());
         if (img->fail()) { delete img; return nullptr; }
-        img->resize(sz, sz);
+        double iw = img->w() > 0 ? img->w() : sz;
+        double ih = img->h() > 0 ? img->h() : sz;
+        double scale = std::min((double)sz / iw, (double)sz / ih);
+        int nw = std::max(1, (int)(iw * scale));
+        int nh = std::max(1, (int)(ih * scale));
+        img->proportional = true;
+        img->resize(nw, nh);
         return img;
     } catch (...) { return nullptr; }
 }
@@ -398,7 +419,7 @@ int renderScreen(Fl_Group*, const sm::Screen& screen, int x, int y, int W,
         curY += 36;
     }
     std::map<std::string,std::string> values;
-    // Defaults du document, puis valeurs live du store (source de vérité).
+    // Defaults du document, puis valeurs live du store (source de vÃ©ritÃ©).
     std::function<void(const sm::WidgetPtr&)> collect = [&](const sm::WidgetPtr& w) {
         if (auto iw = std::dynamic_pointer_cast<sm::InputW>(w)) values[valueKey(screen, iw->id)] = iw->defaultValue;
         else if (auto sw = std::dynamic_pointer_cast<sm::SelectW>(w)) values[valueKey(screen, sw->id)] = sw->effectiveDefault();
