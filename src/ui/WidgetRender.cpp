@@ -16,6 +16,10 @@
 #include <FL/fl_ask.H>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -127,6 +131,48 @@ static Fl_Image* decodeIcon(const sm::IconRef& icon, int sz) {
         img->proportional = true;
         img->resize(nw, nh);
         return img;
+    } catch (...) { return nullptr; }
+}
+
+static Fl_Image* loadImageFile(const std::string& src, int sz) {
+    try {
+        std::string path = src;
+        if (path.rfind("file://", 0) == 0) path = path.substr(7);
+        std::string lower = path;
+        for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+        auto ends = [&](const char* ext) {
+            size_t n = std::strlen(ext);
+            return lower.size() >= n && lower.compare(lower.size() - n, n, ext) == 0;
+        };
+        if (ends(".svg")) {
+            auto* img = new Fl_SVG_Image(path.c_str());
+            if (img->fail()) { delete img; return nullptr; }
+            double iw = img->w() > 0 ? img->w() : sz;
+            double ih = img->h() > 0 ? img->h() : sz;
+            double scale = std::min((double)sz / iw, (double)sz / ih);
+            img->proportional = true;
+            img->resize(std::max(1, (int)(iw * scale)), std::max(1, (int)(ih * scale)));
+            return img;
+        }
+        std::ifstream f(path, std::ios::binary);
+        if (!f) return nullptr;
+        std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (bytes.empty()) return nullptr;
+        Fl_Image* img = nullptr;
+        if (ends(".png")) {
+            img = new Fl_PNG_Image(nullptr, bytes.data(), (int)bytes.size());
+        } else if (ends(".jpg") || ends(".jpeg")) {
+            img = new Fl_JPEG_Image(nullptr, bytes.data());
+        } else {
+            return nullptr;
+        }
+        if (!img || img->fail()) { delete img; return nullptr; }
+        int iw = img->w() > 0 ? img->w() : sz;
+        int ih = img->h() > 0 ? img->h() : sz;
+        double scale = std::min((double)sz / (double)iw, (double)sz / (double)ih);
+        Fl_Image* scaled = img->copy(std::max(1, (int)(iw * scale)), std::max(1, (int)(ih * scale)));
+        delete img;
+        return scaled;
     } catch (...) { return nullptr; }
 }
 
@@ -324,15 +370,15 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
         return y - startY + 28;
     }
     if (auto im = std::dynamic_pointer_cast<sm::ImageW>(w)) {
-        if (im->icon) {
-            int sz = im->width > 0 ? std::min(std::max(im->width, 16), 512) : 48;
-            if (Fl_Image* img = decodeIcon(*im->icon, sz)) {
-                auto* box = new Fl_Box(ctx.x+pad, y, std::min(sz, innerW), sz);
-                box->image(img);
-                if (!im->alt.empty()) box->copy_label(im->alt.c_str());
-                box->align(FL_ALIGN_RIGHT|FL_ALIGN_TEXT_NEXT_TO_IMAGE|FL_ALIGN_INSIDE);
-            }
-            return sz + 8;
+        const int sz = im->width > 0 ? std::min(std::max(im->width, 16), 512) : 48;
+        Fl_Image* img = nullptr;
+        if (im->icon) img = decodeIcon(*im->icon, sz);
+        else img = loadImageFile(im->src, sz);
+        if (img) {
+            auto* box = new Fl_Box(ctx.x+pad, y, std::min(img->w(), innerW), std::max(img->h(), 16));
+            box->image(img);
+            box->tooltip(im->alt.empty() ? nullptr : im->alt.c_str());
+            return std::max(img->h(), 16) + 8;
         }
         if (!im->alt.empty()) {
             auto* box = new Fl_Box(ctx.x+pad, y, innerW, 22);

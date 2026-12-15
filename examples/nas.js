@@ -3,15 +3,15 @@
 // Propose de l'éteindre, le redémarrer ou l'allumer selon le cas
 // Adapte l'allumage selon que l'on se trouve devant (IP publique) ou derrière un proxy WOL (sur un LAN)
 
-const HOST   = "XX.XX.XXX.XXX";        // IP ou hostname du serveur à surveiller (tester avec home.dplalanne.fr)
+const HOST   = "82.64.227.130";        // IP ou hostname du serveur à surveiller (tester avec home.dplalanne.fr)
 const PORT   = 22;                     // port SSH à sonder
-const USER   = "user"                  // Utilisateur pouvant faire le shutdown on restart
-const KEY_ID = "id_ssh";               // Clé SSH de connexion à l'utilisateur
+const USER   = "denis"                 // Utilisateur pouvant faire le shutdown on restart
+const KEY_ID = "id_ed25519";           // Clé SSH de connexion à l'utilisateur
 
-const MAC = "00:XX:XX:XX:XX:XX";       // Adresse MAC du serveur à reveiller
+const MAC = "00:e0:4c:68:00:22";       // Adresse MAC du serveur à reveiller
 const LAN_BROADCAST = "192.168.1.255"; // broadcast du LAN ou se trouve le serveur
-const PROXY_HOST = "XX.XX.XXX.XXX";    // IP publique / proxy WoL de la Freebox, identique à HOST
-const WOL_PORT = 9;                    // port UDP (9 = standard, parfois 7)
+const PROXY_HOST = "82.64.227.130";    // IP publique / proxy WoL de la Freebox, identique à HOST
+const WOL_PORT = 9;                        // port UDP (9 = standard, parfois 7)
 const COUNT = 3;                       // paquets par cible
 const GAP_MS = 250;                    // delai entre deux paquets wake on lan
 
@@ -223,7 +223,7 @@ function log_error(func, err) {
 async function ssh_exec(cmd) {
   let conn = null;
   try {
-    conn = await tux.ssh.connect({
+    const conn = await tux.ssh.connect({
       host: HOST, port: PORT, user: USER, keyId: KEY_ID, strictHostKeyChecking: "no"
     });
 
