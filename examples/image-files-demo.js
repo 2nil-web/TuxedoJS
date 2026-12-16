@@ -13,20 +13,15 @@ const file4="SmartTux.jpg";
 tux.render({
   v: 1,
   id: "image-files-demo",
-  title: "Images depuis fichiers (.svg/.png/.jpg)",
+  title: "Images chargées depuis fichiers (.svg/.png/.jpg)",
   layout: { type: "column", gap: "md" },
   widgets: [
-    { type: "text", text: `SVG:${file1})` },
-    { type: "image", id: "svg", src: base + "SmartTuxHelloVect.svg", width: 220, height: 90 },
+    { type: "image", id: "svg", src: base + file1, width: 220, height: 90, alt: `Fichier SVG\n${file1}` },
 
-    { type: "text", text: `SVG:${file2})` },
-    { type: "text", text: "(Problème possible avec <text> sous FLTK)", style: "muted" },
-    { type: "image", id: "svgText", src: base + "SmartTuxHelloText.svg", width: 220, height: 90, alt: "SVG texte (fichier)" },
+    { type: "image", id: "svgText", src: base + file2, width: 220, height: 90, alt: `Fichier SVG\n${file1}\n(Problème possible avec <text> sous FLTK.)` },
 
-    { type: "text", text: `PNG:${file3}` },
-    { type: "image", id: "png", src: base + "SmartTux.png", width: 220, height: 90, alt: "Logo PNG (fichier)" },
+    { type: "image", id: "png", src: base + file3, width: 220, height: 90, alt: `Fichier PNG\n${file3}` },
 
-    { type: "text", text: `JPEG:${file4}` },
-    { type: "image", id: "jpg", src: base + "SmartTux.jpg", width: 220, height: 90, alt: "Logo JPEG (fichier)" }
+    { type: "image", id: "jpg", src: base + file4, width: 220, height: 90, alt: `Fichier JPEG\n${file4}` }
   ]
 });

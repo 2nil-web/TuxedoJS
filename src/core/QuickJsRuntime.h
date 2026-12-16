@@ -64,6 +64,7 @@ public:
 
     std::function<void(const std::string& level, const std::string& message)> onLog;
     std::function<void(const std::string& message)> onError;
+    std::function<void()> onClearLog;
     std::function<void(const std::string& text, bool newline)> onSend;
     std::function<void(const std::string& data)> onScript;
     std::function<void()> onExit;

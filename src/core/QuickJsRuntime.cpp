@@ -276,12 +276,21 @@ struct QuickJsApi {
 
     // tux.*
     static JSValue tuxLog(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue tuxClearLog(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxExit(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxRender(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxUpdate(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxSetWidget(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxRenderScreen(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxClear(JSContext*, JSValueConst, int, JSValueConst*);
+
+    // console.*
+    static JSValue consoleLog(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue consoleInfo(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue consoleWarn(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue consoleError(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue consoleDebug(JSContext*, JSValueConst, int, JSValueConst*);
+    static JSValue consoleClear(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxScreens(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxValues(JSContext*, JSValueConst, int, JSValueConst*);
     static JSValue tuxOn(JSContext*, JSValueConst, int, JSValueConst*);
@@ -438,6 +447,7 @@ bool QuickJsRuntime::Impl::installApi(std::string& error) {
     JS_SetPropertyStr(ctx, tux, "argv", JS_NewArray(ctx));
 
     JS_SetPropertyStr(ctx, tux, "log", JS_NewCFunction(ctx, &QuickJsApi::tuxLog, "log", 2));
+    JS_SetPropertyStr(ctx, tux, "clearLog", JS_NewCFunction(ctx, &QuickJsApi::tuxClearLog, "clearLog", 0));
     JS_SetPropertyStr(ctx, tux, "exit", JS_NewCFunction(ctx, &QuickJsApi::tuxExit, "exit", 1));
     JS_SetPropertyStr(ctx, tux, "render", JS_NewCFunction(ctx, &QuickJsApi::tuxRender, "render", 2));
     JS_SetPropertyStr(ctx, tux, "update", JS_NewCFunction(ctx, &QuickJsApi::tuxUpdate, "update", 2));
@@ -464,6 +474,15 @@ bool QuickJsRuntime::Impl::installApi(std::string& error) {
     JS_SetPropertyStr(ctx, ui, "screens", JS_NewCFunction(ctx, &QuickJsApi::tuxScreens, "screens", 0));
     JS_SetPropertyStr(ctx, ui, "values", JS_NewCFunction(ctx, &QuickJsApi::tuxValues, "values", 1));
     JS_SetPropertyStr(ctx, tux, "ui", ui);
+
+    JSValue console = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, console, "log", JS_NewCFunction(ctx, &QuickJsApi::consoleLog, "log", 1));
+    JS_SetPropertyStr(ctx, console, "info", JS_NewCFunction(ctx, &QuickJsApi::consoleInfo, "info", 1));
+    JS_SetPropertyStr(ctx, console, "warn", JS_NewCFunction(ctx, &QuickJsApi::consoleWarn, "warn", 1));
+    JS_SetPropertyStr(ctx, console, "error", JS_NewCFunction(ctx, &QuickJsApi::consoleError, "error", 1));
+    JS_SetPropertyStr(ctx, console, "debug", JS_NewCFunction(ctx, &QuickJsApi::consoleDebug, "debug", 1));
+    JS_SetPropertyStr(ctx, console, "clear", JS_NewCFunction(ctx, &QuickJsApi::consoleClear, "clear", 0));
+    JS_SetPropertyStr(ctx, global, "console", console);
 
     JSValue ssh = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, ssh, "keys", JS_NewCFunction(ctx, &QuickJsApi::sshKeys, "keys", 0));
@@ -919,6 +938,15 @@ JsonValue QuickJsRuntime::Impl::run(const Handler& handler,
 // QuickJsApi:: tux.*
 // ---------------------------------------------------------------------------
 
+static std::string joinConsoleArgs(JSContext* ctx, int argc, JSValueConst* argv) {
+    std::string out;
+    for (int i = 0; i < argc; ++i) {
+        if (i) out += " ";
+        out += toCString(ctx, argv[i]);
+    }
+    return out;
+}
+
 JSValue QuickJsApi::tuxLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = impl(ctx);
     if (!self) return JS_UNDEFINED;
@@ -926,6 +954,32 @@ JSValue QuickJsApi::tuxLog(JSContext* ctx, JSValueConst, int argc, JSValueConst*
     std::string message = argc > 1 ? toCString(ctx, argv[1]) : std::string();
     if (level.empty()) level = "info";
     self->owner->log(level, message);
+    return JS_UNDEFINED;
+}
+
+JSValue QuickJsApi::tuxClearLog(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* self = impl(ctx);
+    if (!self) return JS_UNDEFINED;
+    if (self->owner->onClearLog) self->owner->onClearLog();
+    return JS_UNDEFINED;
+}
+
+static JSValue consoleLogImpl(JSContext* ctx, int argc, JSValueConst* argv, const char* level) {
+    auto* self = QuickJsApi::impl(ctx);
+    if (!self) return JS_UNDEFINED;
+    self->owner->log(level ? level : "info", joinConsoleArgs(ctx, argc, argv));
+    return JS_UNDEFINED;
+}
+
+JSValue QuickJsApi::consoleLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return consoleLogImpl(ctx, argc, argv, "log"); }
+JSValue QuickJsApi::consoleInfo(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return consoleLogImpl(ctx, argc, argv, "info"); }
+JSValue QuickJsApi::consoleWarn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return consoleLogImpl(ctx, argc, argv, "warn"); }
+JSValue QuickJsApi::consoleError(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return consoleLogImpl(ctx, argc, argv, "error"); }
+JSValue QuickJsApi::consoleDebug(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return consoleLogImpl(ctx, argc, argv, "debug"); }
+JSValue QuickJsApi::consoleClear(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* self = impl(ctx);
+    if (!self) return JS_UNDEFINED;
+    if (self->owner->onClearLog) self->owner->onClearLog();
     return JS_UNDEFINED;
 }
 
@@ -1028,7 +1082,12 @@ JSValue QuickJsApi::tuxRenderScreen(JSContext* ctx, JSValueConst, int argc, JSVa
 JSValue QuickJsApi::tuxClear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = impl(ctx);
     if (!self) return JS_UNDEFINED;
-    if (argc > 0 && JS_IsString(argv[0])) self->store.clear(toCString(ctx, argv[0]));
+    if (argc > 0 && JS_IsString(argv[0])) {
+        self->store.clear(toCString(ctx, argv[0]));
+    } else {
+        // Compat/convenience: no screenId => clear debug log window.
+        if (self->owner->onClearLog) self->owner->onClearLog();
+    }
     return JS_UNDEFINED;
 }
 

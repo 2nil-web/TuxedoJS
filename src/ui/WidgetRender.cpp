@@ -1,4 +1,4 @@
-#include "ui/WidgetRender.h"
+﻿#include "ui/WidgetRender.h"
 #include "core/Base64.h"
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
@@ -11,6 +11,7 @@
 #include <FL/Fl_SVG_Image.H>
 #include <FL/Fl_PNG_Image.H>
 #include <FL/Fl_JPEG_Image.H>
+#include <FL/Fl_Tooltip.H>
 #include <FL/Fl_Group.H>
 #include <FL/fl_draw.H>
 #include <FL/fl_ask.H>
@@ -77,12 +78,51 @@ void restoreFocus(const std::string& screenId, const std::string& widgetId) {
 static Fl_Color windowBackground() { return fl_rgb_color(0xee, 0xee, 0xee); }
 static Fl_Color dividerColor() { return fl_rgb_color(0xcc, 0xcc, 0xcc); }
 
+// Fl_Box n'attrape pas les événements souris, donc tooltip() n'y fonctionne pas.
+// On affiche donc un tooltip manuel au survol (ENTER/LEAVE) via Fl_Tooltip.
+struct TooltipBox : Fl_Box {
+    std::string tip;
+    bool shown = false;
+    TooltipBox(int X, int Y, int W, int H, const char* l = nullptr) : Fl_Box(X, Y, W, H, l) {}
+    void setTip(const std::string& s) {
+        tip = s;
+        tooltip(tip.empty() ? nullptr : tip.c_str());
+    }
+    int handle(int e) override {
+        if (e == FL_ENTER) {
+            if (!tip.empty()) {
+                Fl_Tooltip::enter(this);
+                shown = true;
+            }
+            return 1;
+        }
+        if (e == FL_MOVE) {
+            // Accepter MOVE pour garder le suivi hover.
+            return 1;
+        }
+        if (e == FL_LEAVE) {
+            if (shown) {
+                Fl_Tooltip::exit(this);
+                shown = false;
+            }
+            return 1;
+        }
+        if (e == FL_HIDE || e == FL_DEACTIVATE) {
+            if (shown) {
+                Fl_Tooltip::exit(this);
+                shown = false;
+            }
+        }
+        return Fl_Box::handle(e);
+    }
+};
+
 struct BtnData { std::string screenId; std::string widgetId; std::optional<std::string> confirm; ButtonCb cb; };
 static void btnCb(Fl_Widget*, void* u) {
     auto* d = (BtnData*)u;
     if (!d) return;
-    // Copier avant le callback : un handler JS peut dÃ©clencher un rebuild UI
-    // qui dÃ©truit le widget/bouton et invalide ce contexte.
+    // Copier avant le callback : un handler JS peut dÃƒÂ©clencher un rebuild UI
+    // qui dÃƒÂ©truit le widget/bouton et invalide ce contexte.
     BtnData data = *d;
     if (data.confirm) {
         std::string msg = data.confirm->empty() ? "Confirmer ?" : *data.confirm;
@@ -375,9 +415,9 @@ static int renderOne(const sm::WidgetPtr& w, WidgetCtx& ctx, int y) {
         if (im->icon) img = decodeIcon(*im->icon, sz);
         else img = loadImageFile(im->src, sz);
         if (img) {
-            auto* box = new Fl_Box(ctx.x+pad, y, std::min(img->w(), innerW), std::max(img->h(), 16));
+            auto* box = new TooltipBox(ctx.x+pad, y, std::min(img->w(), innerW), std::max(img->h(), 16));
             box->image(img);
-            box->tooltip(im->alt.empty() ? nullptr : im->alt.c_str());
+            if (!im->alt.empty()) box->setTip(im->alt);
             return std::max(img->h(), 16) + 8;
         }
         if (!im->alt.empty()) {
@@ -465,7 +505,7 @@ int renderScreen(Fl_Group*, const sm::Screen& screen, int x, int y, int W,
         curY += 36;
     }
     std::map<std::string,std::string> values;
-    // Defaults du document, puis valeurs live du store (source de vÃ©ritÃ©).
+    // Defaults du document, puis valeurs live du store (source de vÃƒÂ©ritÃƒÂ©).
     std::function<void(const sm::WidgetPtr&)> collect = [&](const sm::WidgetPtr& w) {
         if (auto iw = std::dynamic_pointer_cast<sm::InputW>(w)) values[valueKey(screen, iw->id)] = iw->defaultValue;
         else if (auto sw = std::dynamic_pointer_cast<sm::SelectW>(w)) values[valueKey(screen, sw->id)] = sw->effectiveDefault();

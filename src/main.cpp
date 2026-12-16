@@ -1,4 +1,4 @@
-﻿#include "core/UiStore.h"
+#include "core/UiStore.h"
 #include "core/QuickJsRuntime.h"
 #include "core/Version.h"
 #include "data/ScriptStore.h"
@@ -317,7 +317,8 @@ struct RunWindow {
     std::unique_ptr<Fl_Double_Window> win;
     Fl_Scroll* scroll = nullptr;
     Fl_Group* content = nullptr;
-    Fl_Multiline_Output* logBox = nullptr;
+    Fl_Text_Buffer* logBuf = nullptr; // déclaré avant win: détruit après la fenêtre
+    Fl_Text_Display* logBox = nullptr;
     Fl_Input* jsInput = nullptr;
     Fl_Box* splitBar = nullptr;
     Fl_Button* runJsBtn = nullptr;
@@ -329,6 +330,7 @@ struct RunWindow {
     int lastScrollH = 0;
     int debugPaneH = 240; // execution/debug split: debug pane height (includes separator)
     int splitterH = 6;
+    int lastWinH = 0;
     std::string scriptPath;
     ScriptRecord script;
     bool debug = false;
@@ -345,11 +347,22 @@ struct RunWindow {
     }
 
     void appendLog(const std::string& level, const std::string& message) {
-        if (!logBox) { std::fprintf(stderr, "[%s] %s\n", level.c_str(), message.c_str()); return; }
+        if (!logBox || !logBuf) { std::fprintf(stderr, "[%s] %s\n", level.c_str(), message.c_str()); return; }
         std::string line = "[" + level + "] " + message + "\n";
-        logBox->insert(line.c_str());
-        logBox->insert_position(static_cast<int>(logBox->size()));
+        logBuf->append(line.c_str());
+        logBox->insert_position(logBuf->length());
+        logBox->show_insert_position();
         logBox->redraw();
+    }
+
+    void clearLog() {
+        if (!logBuf) return;
+        logBuf->text("");
+        if (logBox) {
+            logBox->insert_position(0);
+            logBox->show_insert_position();
+            logBox->redraw();
+        }
     }
 
     void updateScrollbar() {
@@ -370,12 +383,14 @@ struct RunWindow {
             maxRight = std::max(maxRight, c->x() + c->w());
             maxBottom = std::max(maxBottom, c->y() + c->h());
         }
-        // Tight margin: only trigger scrollbars when content really overflows.
-        const int pad = 8;
-        const int needW = std::max(0, (maxRight - innerG->x()) + pad);
-        const int needH = std::max(0, (maxBottom - innerG->y()) + pad);
+        // Marges: déclencher la scrollbar seulement quand l'espace restant au bord est < marge.
+        // Horizontal = 8px, vertical = 0px (l'utilisateur demande un déclenchement au plus près).
+        const int marginX = 8;
+        const int marginY = 0;
+        const int needW = std::max(0, (maxRight - innerG->x()) + marginX);
+        const int needH = std::max(0, (maxBottom - innerG->y()) + marginY);
 
-        // Solve overflow with scrollbar space feedback.
+        // Solve overflow with scrollbar space feedback (both axes, same rule).
         bool hOverflow = false, vOverflow = false;
         int vw = scroll->w();
         int vh = scroll->h();
@@ -384,8 +399,8 @@ struct RunWindow {
             vh = scroll->h() - (hOverflow ? Fl::scrollbar_size() : 0);
             vw = std::max(1, vw);
             vh = std::max(1, vh);
-            bool h = needW > vw + 1;
-            bool v = needH > vh + 1;
+            const bool h = needW > vw;
+            const bool v = needH > vh;
             if (h == hOverflow && v == vOverflow) break;
             hOverflow = h; vOverflow = v;
         }
@@ -394,16 +409,13 @@ struct RunWindow {
         vw = std::max(1, vw);
         vh = std::max(1, vh);
 
-        // Use ALWAYS modes only when truly overflowing (we computed it ourselves).
-        // This avoids FLTK auto heuristics creating phantom horizontal bars.
         int type = 0;
         if (hOverflow && vOverflow) type = Fl_Scroll::BOTH_ALWAYS;
         else if (hOverflow) type = Fl_Scroll::HORIZONTAL_ALWAYS;
         else if (vOverflow) type = Fl_Scroll::VERTICAL_ALWAYS;
         else type = 0;
 
-        // Important: when there is no horizontal overflow, force inner width to viewport width
-        // so wrapped/layouted content never creates a fake horizontal scrollbar.
+        // No overflow on an axis => inner size == viewport on that axis.
         const int innerW = hOverflow ? std::max(vw, needW) : vw;
         const int innerH = vOverflow ? std::max(vh, needH) : vh;
 
@@ -412,7 +424,8 @@ struct RunWindow {
             scroll->init_sizes();
         }
         if (innerG->w() != innerW || innerG->h() != innerH) {
-            innerG->size(innerW, innerH);
+            // IMPORTANT: Fl_Widget::resize (NOT Fl_Group::resize) to avoid rescaling children.
+            innerG->Fl_Widget::resize(innerG->x(), innerG->y(), innerW, innerH);
             scroll->init_sizes();
         }
         scroll->redraw();
@@ -432,42 +445,59 @@ struct RunWindow {
         const int scrollY = scroll->y();
         const int scrollW = scroll->w();
         const int scrollH = scroll->h();
-        Fl_Group::current(scroll);
-        ui::clearFocusMap();
-        scroll->clear();
-        ui::beginRenderContexts();
-        scroll->begin();
-        // Start with viewport size; updateScrollbar() will grow/shrink inner as needed.
-        auto* inner = new Fl_Group(scrollX, scrollY, std::max(100, scrollW - 4), std::max(100, scrollH));
-        inner->begin();
-        int y = scrollY + 8;
-        // Reserve vertical scrollbar width up front to avoid accidental horizontal overflow.
-        int layoutW = std::max(100, scrollW - Fl::scrollbar_size() - 16);
-        bool anyScreen = false;
-        for (const Screen& s : ui.snapshot()) {
-            anyScreen = true;
-            y += ui::renderScreen(inner, s, scrollX + 8, y, layoutW,
-                [this](const std::string& sid, const std::string& wid){ pendingClicks.push_back({sid, wid}); },
-                [this](const std::string& sid, const std::string& wid, const std::string& v, bool commit){
-                    pendingValues.push_back({sid, wid, v, commit});
-                },
-                ui.rawValues());
-            y += 10;
+        const int margin = 8;       // marge horizontale (gauche/droite) + haut
+        const int marginBottom = 0;  // marge verticale bas
+
+        auto buildOnce = [&](int layoutW) -> std::pair<Fl_Group*, int> {
+            Fl_Group::current(scroll);
+            ui::clearFocusMap();
+            scroll->clear();
+            ui::beginRenderContexts();
+            scroll->begin();
+            // Start at full viewport size; updateScrollbar() will adjust as needed.
+            auto* inner = new Fl_Group(scrollX, scrollY, std::max(100, scrollW), std::max(100, scrollH));
+            inner->begin();
+            int y = scrollY + margin;
+            bool anyScreen = false;
+            for (const Screen& s : ui.snapshot()) {
+                anyScreen = true;
+                y += ui::renderScreen(inner, s, scrollX + margin, y, layoutW,
+                    [this](const std::string& sid, const std::string& wid){ pendingClicks.push_back({sid, wid}); },
+                    [this](const std::string& sid, const std::string& wid, const std::string& v, bool commit){
+                        pendingValues.push_back({sid, wid, v, commit});
+                    },
+                    ui.rawValues());
+                y += 10;
+            }
+            inner->end();
+            if (anyScreen) y -= 10;
+            // Bottom margin.
+            const int ch = std::max(0, (y - scrollY) + marginBottom);
+            // IMPORTANT: Fl_Widget::resize (NOT Fl_Group::resize) to avoid rescaling children.
+            inner->Fl_Widget::resize(scrollX, scrollY, std::max(1, scrollW), std::max(scrollH, ch));
+            scroll->resizable(nullptr);
+            scroll->end();
+            return {inner, ch};
+        };
+
+        // Pass 1: layout with 8px left+right margins.
+        int layoutW = std::max(100, scrollW - margin * 2);
+        auto built = buildOnce(layoutW);
+        content = built.first;
+        contentHeight = built.second;
+
+        // If vertical overflow is expected, relayout once with scrollbar width removed
+        // so the right margin remains 8px when the vertical scrollbar appears.
+        const bool needV = contentHeight > scrollH;
+        const int layoutW2 = std::max(100, scrollW - Fl::scrollbar_size() - margin * 2);
+        if (needV && layoutW2 != layoutW) {
+            built = buildOnce(layoutW2);
+            content = built.first;
+            contentHeight = built.second;
         }
-        inner->resizable(nullptr);
-        inner->end();
-        // 8px bottom margin (matches top margin) so vertical scrollbar appears only when needed.
-        // Remove the trailing inter-screen gap when at least one screen was rendered.
-        if (anyScreen) y -= 10;
-        contentHeight = std::max(0, (y - scrollY) + 8);
-        const int innerW = std::max(1, scrollW - (Fl::scrollbar_size() /* reserve */ + 4));
-        inner->size(innerW, std::max(scrollH, contentHeight));
-        scroll->resizable(nullptr);
-        scroll->end();
-        content = inner;
+
         lastScrollW = scroll->w();
         lastScrollH = scroll->h();
-        // Start with no scrollbars; updateScrollbar() enables only on real overflow.
         scroll->type(0);
         scroll->scroll_to(0, 0);
         updateScrollbar();
@@ -516,7 +546,9 @@ struct RunWindow {
         int W = win->w();
         int H = win->h();
         int dbgH = debugTotalH();
-        int runH = std::max(45, H - dbgH);
+        // -1px: réduit légèrement la sous-fenêtre d'exécution pour que le seuil
+        // de déclenchement vertical de la scrollbar soit au plus près du contenu.
+        int runH = std::max(45, H - dbgH - 10);
         scroll->resize(0, 0, W, runH);
         if (!debug) return;
 
@@ -569,10 +601,14 @@ struct RunWindow {
             // Thin horizontal separator between execution area and debug console.
             splitBar = new SplitBar(0, scrollH, W, splitterH, this);
 
-            logBox = new Fl_Multiline_Output(10, scrollH + splitterH + 18, W-20, 100, _("Debug console"));
+            logBuf = new Fl_Text_Buffer();
+            logBox = new Fl_Text_Display(10, scrollH + splitterH + 18, W-20, 100, _("Debug console"));
+            logBox->buffer(logBuf);
             logBox->align(FL_ALIGN_TOP_LEFT);
             logBox->textfont(FL_COURIER);
             logBox->textsize(12);
+            logBox->wrap_mode(Fl_Text_Display::WRAP_NONE, 0);
+            logBox->scrollbar_align(FL_ALIGN_RIGHT | FL_ALIGN_BOTTOM);
 
             jsInput = new Fl_Input(10, H - 40, W - 160, 30, _("JS command"));
             jsInput->align(FL_ALIGN_TOP_LEFT);
@@ -670,14 +706,20 @@ struct RunWindow {
 
     void onResize() {
         if (buildingLayout || !win || !scroll || !content) return;
-        // Keep split layout in sync with window size.
+        const int newH = win->h();
         if (debug) {
-            // Do not mutate debugPaneH here: window-manager size adjustments would
-            // permanently shrink the desired debug pane across toggles.
+            // En mode debug, l'agrandissement vertical agrandit uniquement le log :
+            // on conserve la hauteur de la zone d'exécution (scroll) en absorbant le delta
+            // dans debugPaneH.
+            if (lastWinH > 0) {
+                const int delta = newH - lastWinH;
+                if (delta != 0) debugPaneH += delta;
+            }
             layoutChildren();
         } else {
-            scroll->resize(0, 0, win->w(), win->h());
+            scroll->resize(0, 0, win->w(), newH);
         }
+        lastWinH = newH;
         // Don't rebuild the widget tree during FLTK resize (unsafe). Defer to tick().
         if (win->w() != lastLayoutW) {
             lastLayoutW = win->w();
@@ -716,6 +758,7 @@ struct RunWindow {
 
         runtime.onLog = [this](const std::string& level, const std::string& message) { appendLog(level, message); };
         runtime.onError = [this](const std::string& message) { appendLog("error", message); };
+        runtime.onClearLog = [this]() { clearLog(); };
         ui.setRunner(&runtime);
         win->show();
         if (itp != g_settings.scriptWindows.end() && itp->second.valid) {
@@ -727,6 +770,7 @@ struct RunWindow {
         }
         if (windowIcon) win->icon((const Fl_RGB_Image*)windowIcon.get());
         win->copy_label(script.displayName().c_str());
+        lastWinH = win->h();
         runtime.setViewport(scroll->w(), scroll->h());
         loadScript();
     }

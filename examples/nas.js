@@ -3,14 +3,14 @@
 // Propose de l'éteindre, le redémarrer ou l'allumer selon le cas
 // Adapte l'allumage selon que l'on se trouve devant (IP publique) ou derrière un proxy WOL (sur un LAN)
 
-const HOST   = "82.64.227.130";        // IP ou hostname du serveur à surveiller (tester avec home.dplalanne.fr)
+const HOST   = "XX.XX.XXX.XXX";        // IP ou hostname du serveur à surveiller (tester avec home.dplalanne.fr)
 const PORT   = 22;                     // port SSH à sonder
-const USER   = "denis"                 // Utilisateur pouvant faire le shutdown on restart
-const KEY_ID = "id_ed25519";           // Clé SSH de connexion à l'utilisateur
+const USER   = "user";                 // Utilisateur pouvant faire le shutdown on restart
+const KEY_ID = "private_key";          // Clé SSH de connexion à l'utilisateur
 
-const MAC = "00:e0:4c:68:00:22";       // Adresse MAC du serveur à reveiller
+const MAC = "XX:XX:XX:XX:XX:XX";       // Adresse MAC du serveur à reveiller
 const LAN_BROADCAST = "192.168.1.255"; // broadcast du LAN ou se trouve le serveur
-const PROXY_HOST = "82.64.227.130";    // IP publique / proxy WoL de la Freebox, identique à HOST
+const PROXY_HOST = "XX.XX.XXX.XXX";    // IP publique / proxy WoL de la Freebox, identique à HOST
 const WOL_PORT = 9;                        // port UDP (9 = standard, parfois 7)
 const COUNT = 3;                       // paquets par cible
 const GAP_MS = 250;                    // delai entre deux paquets wake on lan
@@ -155,11 +155,11 @@ var ROUTE = detect();
 
 function wol_poweron() {
   display_nas_state("NAS is POWERING ON", false, false, false);
-  tux.log("Info", "Powering ON");
+  console.log("Powering ON");
   ROUTE = detect();
-  tux.log("Info", modeLabel(ROUTE));
-  tux.log("Info", "Cible : " + targetsLabel(ROUTE));
-  tux.log("Info", ROUTE.reason);
+  console.log(modeLabel(ROUTE));
+  console.log("Cible : " + targetsLabel(ROUTE));
+  console.log(ROUTE.reason);
 
   var jobs = [];
   targetsFor(ROUTE).forEach(function (t) {
@@ -167,12 +167,12 @@ function wol_poweron() {
   });
 
   var sent = 0;
-  tux.log("Info", "Envoi en cours...");
-  tux.log("Info", "WOL " + modeLabel(ROUTE) + " -> " + targetsLabel(ROUTE));
+  console.log("Envoi en cours...");
+  console.log("WOL " + modeLabel(ROUTE) + " -> " + targetsLabel(ROUTE));
 
   function sendNext() {
     if (sent >= jobs.length) {
-      tux.log("Info", "Termine - " + sent + " paquets envoyes");
+      console.log("Termine - " + sent + " paquets envoyes");
       return;
     }
 
@@ -180,14 +180,14 @@ function wol_poweron() {
     try {
       var result = tux.net.wakeOnLan(MAC, { host: target.host, port: WOL_PORT });
       sent++;
-      tux.log("Info", "Paquet " + sent + "/" + jobs.length + " -> " + target.label);
-      tux.log("Info", result.bytes + " octets vers " + result.target + ":" + WOL_PORT + " (MAC " + result.mac + ")");
-      tux.log("Info", "WOL " + MAC + " -> " + target.label + " " + result.target + ":" + WOL_PORT + " (" + result.bytes + " octets)");
+      console.log("Paquet " + sent + "/" + jobs.length + " -> " + target.label);
+      console.log(result.bytes + " octets vers " + result.target + ":" + WOL_PORT + " (MAC " + result.mac + ")");
+      console.log("WOL " + MAC + " -> " + target.label + " " + result.target + ":" + WOL_PORT + " (" + result.bytes + " octets)");
     } catch (err) {
       var name = String((err && err.name) || "Error");
       var message = String((err && err.message) || err);
-      tux.log("Info", "Echec");
-      tux.log("Info", name + " : " + message);
+      console.log("Echec");
+      console.log(name + " : " + message);
       tux.log("error", name + " : " + message);
       return;
     }
@@ -200,18 +200,18 @@ function wol_poweron() {
 
 let powering_off=false;
 async function ssh_poweroff() {
-  tux.log("Info", "Powering OFF");
-  await ssh_exec("sudo /usr/sbin/poweroff");
-  powering_off=true;
   display_nas_state("NAS is POWERING OFF", false, false, false);
+  console.log("Powering OFF");
+  powering_off=true;
+  await ssh_exec("sudo /usr/sbin/poweroff");
 }
 
 let restarting=false;
 async function ssh_restart() {
-  tux.log("Info", "Restarting");
-  await ssh_exec("sudo /usr/sbin/reboot");
-  restarting=true;
   display_nas_state("NAS is RESTARTING", false, false, false);
+  console.log("Restarting");
+  restarting=true;
+  await ssh_exec("sudo /usr/sbin/reboot");
 }
 
 function log_error(func, err) {
@@ -223,7 +223,7 @@ function log_error(func, err) {
 async function ssh_exec(cmd) {
   let conn = null;
   try {
-    const conn = await tux.ssh.connect({
+    conn = await tux.ssh.connect({
       host: HOST, port: PORT, user: USER, keyId: KEY_ID, strictHostKeyChecking: "no"
     });
 
@@ -244,23 +244,24 @@ async function is_server_on() {
   //const t0 = Date.now();
   let conn = null;
   try {
-    //tux.log("Info", "Entrée is_server_on sur try");
-    const conn = await tux.ssh.connect({
+    //console.log("Entrée is_server_on sur try");
+    conn = await tux.ssh.connect({
       host: HOST, port: PORT, user: USER, keyId: KEY_ID, strictHostKeyChecking: "no", timeoutMs: 2000
     });
-    //const t1 = Date.now(); tux.log("Info", `Durée connect: ${(t1 - t0).toFixed(2)} ms`);
+    //const t1 = Date.now(); console.log(`Durée connect: ${(t1 - t0).toFixed(2)} ms`);
 
-    //tux.log("Info", "Sortie is_server_on sur try");
+    //console.log("Sortie is_server_on sur try");
     conn.close();
     return 1;
   } catch (err) {
     // Si onpase ici c'est que le serveur est éteint ou inaccessible.
-    //const t1 = Date.now(); tux.log("Info", `Durée connect: ${(t1 - t0).toFixed(2)} ms`);
+    //const t1 = Date.now(); console.log(`Durée connect: ${(t1 - t0).toFixed(2)} ms`);
     //log_error("Sortie is_server_on sur erreur", err);
     return 0;
   } finally {
-    //const t1 = Date.now(); tux.log("Info", `Durée connect: ${(t1 - t0).toFixed(2)} ms`);
-    //tux.log("Info", "Sortie is_server_on sur finally");
+    //const t1 = Date.now(); console.log(`Durée connect: ${(t1 - t0).toFixed(2)} ms`);
+    //console.log("Sortie is_server_on sur finally");
+    try { if (conn) conn.close(); } catch (_e) {}
   }
 }
 
@@ -269,6 +270,8 @@ function display_nas_state (msg, on, off, restart) {
   tux.setWidget("NAS", "POWERON",  { show: on ? "":"sm", hide: on ? "":"xs" });
   tux.setWidget("NAS", "POWEROFF", { show: off ? "":"sm", hide: off ? "":"xs" });
   tux.setWidget("NAS", "RESTART",  { show: restart ? "":"sm", hide: restart ? "":"xs" });
+  //tux.render(screen);
+  //console.log(JSON.stringify(screen));
 }
 
 let prec_nas_on=-1;
@@ -276,7 +279,7 @@ let update_running=false;
 async function update_nas_state() {
   if (update_running) return;
   update_running=true;
-//  tux.log("Info", "Entrée dans update_nas_state");
+//  console.log("Entrée dans update_nas_state");
 
   // On attend plus avant de rescanner le serveur qui s'éteint
   if (powering_off) {
@@ -284,10 +287,11 @@ async function update_nas_state() {
     powering_off=false;
   } else {
     try {
-      nas_on = await is_server_on();
+      const nas_on = await is_server_on();
+      //console.log(`Server state is ${nas_on}, previous is ${prec_nas_on}`);
 
       if (prec_nas_on != nas_on) {
-        tux.log("Info", "Server state changed");
+        console.log("Server state changed");
         prec_nas_on=nas_on;
 
         if (nas_on == 1) {
@@ -303,13 +307,13 @@ async function update_nas_state() {
         }
       }
 
-  //    tux.log("Sortie update_nas_state sur try");
+  //    console.log("Sortie update_nas_state sur try");
     } catch (erreur) {
-  //    tux.log("Info", "Sortie sur update_nas_state catch, erreur lors du traitement :", erreur);
+  //    console.log("Sortie sur update_nas_state catch, erreur lors du traitement :", erreur);
     } finally {
-  //    tux.log("Info", "Sortie sur update_nas_state finally, on planifie le prochain appel");
+  //    console.log("Sortie sur update_nas_state finally, on planifie le prochain appel");
       update_running=false;
-      // On planifie le prochain appel uniquement une fois le précédent fini
+//      console.log("On planifie le prochain appel uniquement une fois le précédent fini");
       tux.setTimeout(update_nas_state, 1000);
     }
   }
