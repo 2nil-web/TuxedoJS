@@ -1,4 +1,8 @@
 ﻿#pragma once
-namespace tuxjs { namespace ui {
+namespace tuxjs
+{
+namespace ui
+{
 void installAppIcon();
-} }
+}
+} // namespace tuxjs
