@@ -458,6 +458,8 @@ static int renderOne(const sm::WidgetPtr &w, WidgetCtx &ctx, int y)
   if (auto bw = std::dynamic_pointer_cast<sm::ButtonW>(w))
   {
     int bwid = std::max(80, (int)bw->label.size() * 8 + 30);
+    if (bw->grow)
+      bwid = innerW;
     auto *btn = new Fl_Button(ctx.x + pad, y, bwid, 28);
     btn->copy_label(bw->label.c_str());
     if (bw->style == "danger")
@@ -819,33 +821,71 @@ static int renderWidgets(const std::vector<sm::WidgetPtr> &widgets, WidgetCtx &c
   const int gap = 8;
   const int left = ctx.x + 8;
   const int right = ctx.x + ctx.w - 8;
-  int rowX = left;
-  int rowHeight = 0;
-  auto finishRow = [&]() {
+  const int lineW = std::max(0, right - left);
+
+  struct RowItem
+  {
+    sm::WidgetPtr w;
+    int baseW = 0;
+  };
+  std::vector<RowItem> row;
+  int rowBaseSum = 0;
+
+  auto flushRow = [&]() {
+    if (row.empty())
+      return;
+    int remaining = lineW - rowBaseSum - gap * ((int)row.size() - 1);
+    if (remaining < 0)
+      remaining = 0;
+    int growCount = 0;
+    for (auto &it : row)
+      if (it.w->grow)
+        growCount++;
+    int extra = (growCount > 0) ? (remaining / growCount) : 0;
+    int rem = (growCount > 0) ? (remaining % growCount) : 0;
+    int x = left;
+    int rowHeight = 0;
+    for (auto &it : row)
+    {
+      int w = it.baseW;
+      if (it.w->grow)
+      {
+        w += extra;
+        if (rem-- > 0)
+          w += 1;
+      }
+      if (w < 80)
+        w = std::min(80, lineW);
+      if (x != left && x + w > right)
+        w = std::max(80, right - x);
+      WidgetCtx itemCtx = ctx;
+      itemCtx.x = x - 8;
+      itemCtx.w = w + 16;
+      rowHeight = std::max(rowHeight, renderOne(it.w, itemCtx, y));
+      x += w + gap;
+    }
     if (rowHeight > 0)
       y += rowHeight;
-    rowX = left;
-    rowHeight = 0;
+    row.clear();
+    rowBaseSum = 0;
   };
+
   for (const auto &w : widgets)
   {
     if (std::dynamic_pointer_cast<sm::DividerW>(w))
     {
-      finishRow();
+      flushRow();
       y += renderOne(w, ctx, y);
       continue;
     }
-    const int remaining = right - rowX;
-    const int width = flowWidth(w, right - left);
-    if (rowX > left && width > remaining)
-      finishRow();
-    WidgetCtx itemCtx = ctx;
-    itemCtx.x = rowX - 8;
-    itemCtx.w = width + 16;
-    rowHeight = std::max(rowHeight, renderOne(w, itemCtx, y));
-    rowX += width + gap;
+    const int width = flowWidth(w, lineW);
+    const int needed = row.empty() ? width : (rowBaseSum + gap * (int)row.size() + width);
+    if (!row.empty() && needed > lineW)
+      flushRow();
+    row.push_back(RowItem{w, width});
+    rowBaseSum += width;
   }
-  finishRow();
+  flushRow();
   return y;
 }
 

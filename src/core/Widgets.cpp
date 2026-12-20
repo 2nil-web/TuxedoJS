@@ -293,6 +293,7 @@ static void parseCommon(Widget &w, const JsonObjectOrdered &m)
     w.show = toLower(Fields::display(*v).value_or(""));
   if (auto v = m.get("hide"))
     w.hide = toLower(Fields::display(*v).value_or(""));
+  w.visible = Fields::boolean(m, "visible", true);
   w.grow = Fields::boolean(m, "grow");
   w.klass = Fields::str(m, "class");
   if (auto v = m.get("on"); v && v->isObject())
@@ -531,6 +532,8 @@ WidgetPtr WidgetParser::parse(const JsonObjectOrdered &m)
 
 bool WidgetParser::visibleAt(const Widget &w, const std::string &breakpoint)
 {
+  if (!w.visible)
+    return false;
   const int rank = std::max(0, breakpointRank(breakpoint));
   if (!w.show.empty())
   {

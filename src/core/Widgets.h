@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "core/Icons.h"
 #include "core/Json.h"
 #include <algorithm>
@@ -92,6 +92,7 @@ struct Widget
   JsonValue order;
   std::string show;
   std::string hide;
+  bool visible = true;
   bool grow = false;
   std::string klass;
   JsonObjectOrdered onEvents;
